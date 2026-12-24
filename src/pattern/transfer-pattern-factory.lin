@@ -1,7 +1,7 @@
 // Creates transfer patterns
 
-import { push, indexOf } from "std/array"
-import { for, map, filter, every, reduce, findMap } from "std/iter"
+import { for, map, filter, every, some, reduce, findMap } from "std/iter"
+import { push } from "std/array"
 import { entries } from "std/object"
 import { DateNumber, DayOfWeek } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { StopIdx } from "../gtfs/stop-table"
@@ -34,7 +34,7 @@ val childOf = (tree: PatternTree, stop: StopIdx): PatternTree =>
 // same tree, so the journey is offered once rather than twice. Origins are not filtered this way:
 // each has its own tree and nothing joins them, so such a pattern would have no substitute.
 val doesNotContainAnotherDestination = (pattern: StopIdx[], destinations: StopIdx[]): Boolean =>
-  destinations.every(destination => pattern.indexOf(destination) < 0)
+  destinations.every(destination => !pattern.some(stop => stop == destination))
 
 val getPatternNodes = (factory: TransferPatternFactory, parent: StopIdx, tree: PatternTree, date: DateNumber, dow: DayOfWeek): TransferPatternNode[] =>
   tree

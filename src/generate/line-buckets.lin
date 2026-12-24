@@ -1,0 +1,74 @@
+// Deals lines into a file per bucket, so that lines too many to sort at once can be sorted a bucket
+// at a time. They are written a batch at a time: writing them one at a time is far slower than the
+// writing.
+
+import { push, length, sortBy, unique } from "std/array"
+import { for, filter } from "std/iter"
+import { keys, entries } from "std/object"
+import { join, split } from "std/string"
+import { readFile, writeFile, appendFile } from "std/fs"
+
+// How many lines are held before they are written to their files
+val BATCH = 1000000
+
+export type LineBuckets = {
+  // where the lines of a bucket go
+  "file": (String) => String,
+  "lines": { String: String[] },
+  "held": Int32,
+  // the buckets that have a file already
+  "files": { String: Boolean },
+  "failure": Error | Null
+}
+
+export val createLineBuckets = (file: (String) => String): LineBuckets =>
+  {
+    "file": file,
+    "lines": {},
+    "held": 0,
+    "files": {},
+    "failure": null
+  }
+
+val flush = (buckets: LineBuckets): Null =>
+  buckets["lines"]
+    .entries()
+    .for(([bucket, lines]) =>
+      val text = "${lines.join("\n")}\n"
+      val file = buckets["file"](bucket)
+      val written = if buckets["files"][bucket] == true then
+        appendFile(file, text)
+      else
+        writeFile(file, text)
+      buckets["files"][bucket] = true
+      if written is Error then
+        buckets["failure"] = written
+    )
+  buckets["lines"] = {}
+  buckets["held"] = 0
+
+export val addLine = (buckets: LineBuckets, bucket: String, line: String): Null =>
+  val lines = buckets["lines"][bucket] ?? []
+  lines.push(line)
+  buckets["lines"][bucket] = lines
+
+  buckets["held"] = buckets["held"] + 1
+  if buckets["held"] >= BATCH then
+    buckets.flush()
+
+// Write what is still held, and return the buckets in order
+export val close = (buckets: LineBuckets): String[] | Error =>
+  buckets.flush()
+  return buckets["failure"] ?? buckets["files"].keys().sortBy(bucket => bucket)
+
+// The distinct lines of a bucket's file, in order
+export val sortedLines = (buckets: LineBuckets, bucket: String): String[] | Error =>
+  val text = readFile(buckets["file"](bucket))
+  return if text is Error then
+    text
+  else
+    text
+      .split("\n")
+      .filter(line => line != "")
+      .unique()
+      .sortBy(line => line)
