@@ -1,0 +1,54 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { map } from "std/iter"
+import { createFrontCoder, code } from "./front-coder"
+
+val codeAll = (lines: String[]): String[] =>
+  val coder = createFrontCoder()
+  return lines.map(line => coder.code(line))
+
+run(suite("FrontCoder", [
+  test("writes the first line whole, since it shares nothing", () =>
+    [expect(codeAll(["NRWCBG"])).toBe(["0NRWCBG"])]
+  ),
+
+  test("takes the leading stations a line shares with the one before it", () =>
+    [
+      expect(codeAll([
+        "NRWCBG",
+        "NRWCBGAAP",
+        "NRWCBGBFR",
+        "NRWCBGBFRHNHPNE",
+        "NRWCBGBFRHNHSYH"
+      ])).toBe([
+        "0NRWCBG",
+        "2AAP",
+        "2BFR",
+        "3HNHPNE",
+        "4SYH"
+      ])
+    ]
+  ),
+
+  test("shares nothing with a line that begins differently", () =>
+    [expect(codeAll(["AAABBB", "CCCDDD"])).toBe(["0AAABBB", "0CCCDDD"])]
+  ),
+
+  // NRW and NRX share two characters, which is no station at all
+  test("counts whole stations, not characters they happen to begin with", () =>
+    [expect(codeAll(["NRWCBG", "NRXCBG"])).toBe(["0NRWCBG", "0NRXCBG"])]
+  ),
+
+  // ":" is one past "9", so ten stations are shared
+  test("counts past nine into the characters above it", () =>
+    val long = "AAABBBCCCDDDEEEFFFGGGHHHIIIJJJ"
+    return [expect(codeAll([long, "${long}ZZZ"])).toBe(["0${long}", ":ZZZ"])]
+  ),
+
+  test("starts a run of its own, so a new coder shares nothing", () =>
+    val coder = createFrontCoder()
+    return [
+      expect(coder.code("NRWCBG")).toBe("0NRWCBG"),
+      expect(createFrontCoder().code("NRWCBGAAP")).toBe("0NRWCBGAAP")
+    ]
+  )
+]))

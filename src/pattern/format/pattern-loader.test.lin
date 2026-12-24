@@ -1,0 +1,93 @@
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { utf8Bytes } from "std/encoding"
+import { contains } from "std/string"
+import { writeFileBytes, withTempFile } from "std/fs"
+import { at, named, gzipped } from "../../../test/unit/util"
+import { createStopTable } from "../../gtfs/stop-table"
+import { createPatternLoader, load, PatternSource, LoadPatternOptions } from "./pattern-loader"
+import { getPatterns } from "../repository/transfer-tree-repository"
+
+// The file as it is written, spelled out rather than produced by the code that reads it back
+val LONDON_TO_NORWICH = "0LSTCBGELYNRW\n2NRW\n1NRW\n"
+
+val londonToNorwich = [[], ["CBG"], ["CBG", "ELY"]]
+
+val brotli: UInt8[] = [
+  27,
+  55,
+  0,
+  248,
+  141,
+  148,
+  110,
+  222,
+  68,
+  85
+]
+
+val loaded = (source: PatternSource, options: LoadPatternOptions = {}): String[][] =>
+  val stops = createStopTable()
+  val patterns = createPatternLoader(stops).load(source, options)
+  return if patterns is Error then
+    [[patterns["message"]]]
+  else
+    named(stops, patterns.getPatterns(at(stops, "LST"), at(stops, "NRW")))
+
+val compressed = (text: String): UInt8[] =>
+  val bytes = gzipped(text)
+  return if bytes is Error then [] else bytes
+
+val fromFile = (bytes: UInt8[]): String[][] =>
+  val result = withTempFile(path =>
+    writeFileBytes(path, bytes)
+    return loaded(path)
+  )
+  return if result is Error then [[result["message"]]] else result
+
+val failureOf = (source: PatternSource, options: LoadPatternOptions = {}): String =>
+  val patterns = createPatternLoader(createStopTable()).load(source, options)
+  return if patterns is Error then patterns["message"] else ""
+
+run(suite("PatternLoader", [
+  test("decompresses a gzipped file", () =>
+    [expect(loaded(compressed(LONDON_TO_NORWICH))).toBe(londonToNorwich)]
+  ),
+
+  test("reads a file named by its path", () =>
+    [expect(fromFile(compressed(LONDON_TO_NORWICH))).toBe(londonToNorwich)]
+  ),
+
+  test("reads bytes that are already plain", () =>
+    [
+      expect(loaded(utf8Bytes(LONDON_TO_NORWICH), { "compressed": false })).toBe(londonToNorwich)
+    ]
+  ),
+
+  test("does not decompress a plain file", () =>
+    [expect(loaded(utf8Bytes(LONDON_TO_NORWICH))).toBe(londonToNorwich)]
+  ),
+
+  test("takes the word of a caller who says the file is compressed", () =>
+    [
+      expect(failureOf(utf8Bytes(LONDON_TO_NORWICH), { "compressed": true })).toSatisfy(m => m.contains("brotli"))
+    ]
+  ),
+
+  test("says that it cannot read brotli", () =>
+    [expect(failureOf(brotli)).toSatisfy(m => m.contains("brotli compressed"))]
+  ),
+
+  test("reads a last line the file did not end with a newline", () =>
+    [expect(loaded(utf8Bytes("0LSTNRW"))).toBe([[]])]
+  ),
+
+  test("reads a file written with carriage returns", () =>
+    [
+      expect(loaded(utf8Bytes("0LSTCBGELYNRW\r\n2NRW\r\n1NRW\r\n"))).toBe(londonToNorwich)
+    ]
+  ),
+
+  test("says when there is no file", () =>
+    [expect(failureOf("/no/such/file.gz")).toSatisfy(m => m != "")]
+  )
+]))

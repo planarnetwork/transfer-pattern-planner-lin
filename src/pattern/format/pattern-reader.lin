@@ -1,0 +1,26 @@
+// Reads back what FrontCoder wrote, as the stations of each pattern. A national feed holds tens of
+// millions of lines, so `readPath` takes them one at a time for a caller reading a stream.
+
+import { push, slice } from "std/array"
+import { for, range } from "std/iter"
+import { lengthBytes, substringBytes } from "std/string"
+import { CODE_WIDTH, sharedStops } from "./pattern-format"
+
+// A transfer pattern as the stations it calls at, first to last
+export type PatternPath = String[]
+
+// The pattern a line describes, given the pattern of the line before it
+export val readPath = (previous: PatternPath, line: String): PatternPath =>
+  val path = previous.slice(0, sharedStops(line))
+  range(1, line.lengthBytes(), CODE_WIDTH).for(at => path.push(line.substringBytes(at, at + CODE_WIDTH)))
+  return path
+
+export val readPaths = (lines: String[]): PatternPath[] =>
+  val paths: PatternPath[] = []
+  var previous: PatternPath = []
+  lines.for(line =>
+    if line != "" then
+      previous = readPath(previous, line)
+      paths.push(previous)
+  )
+  return paths

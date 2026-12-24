@@ -1,0 +1,38 @@
+// A station is named by its code in the feed and in the pattern file, and by a number everywhere
+// between a query and its results. A query exchanges the codes it was asked in for these numbers,
+// and the results name them again on the way out.
+
+import { push, length } from "std/array"
+
+export type StopID = String
+
+export type StopIdx = Int32
+
+// A station neither the feed nor the patterns has heard of, so nothing runs to or from it
+export val UNKNOWN_STOP = -1
+
+// The stations a feed and its patterns name, numbered. One table is shared by the two so that they
+// speak of a station the same way: whichever reaches a station first numbers it.
+export type StopTable = { "codes": StopID[], "indexes": { StopID: StopIdx } }
+
+export val createStopTable = (): StopTable =>
+  { "codes": [], "indexes": {} }
+
+// The index of a station, numbering it if it has not been seen before
+export val intern = (stops: StopTable, code: StopID): StopIdx =>
+  val index = stops["indexes"][code]
+  if index != null then
+    return index
+
+  val next = length(stops["codes"])
+  stops["indexes"][code] = next
+  stops["codes"].push(code)
+  return next
+
+// The index of a station, or UNKNOWN_STOP where neither the feed nor the patterns names it
+export val indexOfStop = (stops: StopTable, code: StopID): StopIdx =>
+  stops["indexes"][code] ?? UNKNOWN_STOP
+
+// The code of a station, for naming it in a result
+export val nameOf = (stops: StopTable, index: StopIdx): StopID =>
+  stops["codes"][index]

@@ -1,0 +1,33 @@
+// The stop and the node before it, for every node of a tree, held as a column each. The columns
+// are packed arrays that grow as they fill, so nothing is copied out of them at the end.
+
+import { push, length } from "std/array"
+import { toUInt16 } from "std/number"
+import { StopIdx } from "../../gtfs/stop-table"
+
+// The parent of a node that starts a pattern
+export val NO_NODE = -1
+
+export type TransferTreeNodes = { "stops": UInt16[], "parents": Int32[] }
+
+export val createTransferTreeNodes = (): TransferTreeNodes =>
+  { "stops": [], "parents": [] }
+
+// Add a node and return it
+export val add = (nodes: TransferTreeNodes, stop: StopIdx, parent: Int32): Int32 =>
+  val node = nodes["parents"].length()
+  nodes["stops"].push(toUInt16(stop))
+  nodes["parents"].push(parent)
+  return node
+
+export val stopAt = (nodes: TransferTreeNodes, node: Int32): StopIdx =>
+  nodes["stops"][node]
+
+export val size = (nodes: TransferTreeNodes): Int32 =>
+  nodes["parents"].length()
+
+export val stopColumn = (nodes: TransferTreeNodes): UInt16[] =>
+  nodes["stops"]
+
+export val parentColumn = (nodes: TransferTreeNodes): Int32[] =>
+  nodes["parents"]

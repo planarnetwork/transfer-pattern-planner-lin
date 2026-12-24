@@ -1,0 +1,72 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { NO_NODE } from "./transfer-tree-nodes"
+import { createStationTransferTree } from "./station-transfer-tree"
+import { TransferTreeRepository, createTransferTreeRepository, getPatterns } from "./transfer-tree-repository"
+
+val LST = 0
+val CBG = 1
+val ELY = 2
+val NRW = 3
+
+val tree = (stops: UInt16[], parents: Int32[], destination: Int32, ends: Int32[]): TransferTreeRepository =>
+  val from: { Int32: Int32[] } = {}
+  from[destination] = ends
+  return createTransferTreeRepository(stops, parents, { 0: createStationTransferTree(from) })
+
+// The tree these three patterns describe, built by hand so that what is being asked of it is not
+// hidden behind a file:
+//
+//   node    0     1     2     3     4     5
+//   stop  LST   CBG   ELY   NRW   NRW   NRW
+//   parent -1     0     1     2     1     0
+//
+// which is LST CBG ELY NRW, LST CBG NRW and LST NRW, all filed under LST reaching NRW.
+val londonToNorwich = (): TransferTreeRepository =>
+  tree(
+    [
+      0,
+      1,
+      2,
+      3,
+      3,
+      3
+    ],
+    [
+      NO_NODE,
+      0,
+      1,
+      2,
+      1,
+      0
+    ],
+    NRW,
+    [3, 4, 5]
+  )
+
+run(suite("TransferTreeRepository", [
+  test("returns the stations between the ends, shortest pattern first", () =>
+    [
+      expect(londonToNorwich().getPatterns(LST, NRW)).toBe([[], [CBG], [CBG, ELY]])
+    ]
+  ),
+
+  test("reads a pattern backwards for a journey the other way round", () =>
+    [
+      expect(londonToNorwich().getPatterns(NRW, LST)).toBe([[], [CBG], [ELY, CBG]])
+    ]
+  ),
+
+  test("gives nothing for a pair it holds no pattern for", () =>
+    [expect(londonToNorwich().getPatterns(LST, ELY)).toBe([])]
+  ),
+
+  test("gives nothing for a station it has never heard of", () =>
+    [expect(londonToNorwich().getPatterns(99, NRW)).toBe([])]
+  ),
+
+  test("reads a direct pattern as no stations between the ends", () =>
+    [
+      expect(tree([0, 3], [NO_NODE, 0], NRW, [1]).getPatterns(LST, NRW)).toBe([[]])
+    ]
+  )
+]))

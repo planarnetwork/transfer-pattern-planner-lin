@@ -1,0 +1,21 @@
+// A station's patterns from a file beside the others, named for it. The files are gzip, so the
+// extension is `.gz` unless another is given.
+
+import { readFileBytes, exists } from "std/fs"
+import { join } from "std/path"
+import { StopID } from "../../gtfs/stop-table"
+import { checkCodeWidths } from "./pattern-format"
+import { PatternProvider } from "./pattern-provider"
+
+val get = (directory: String, extension: String, station: StopID): UInt8[] | Null | Error =>
+  // the station names the file, so anything but a station code would name another one
+  val wrong = checkCodeWidths([station])
+  if wrong is Error then
+    return wrong
+
+  // a station the feed runs nothing from has no file, which is not a failure to read one
+  val file = join([directory, "${station}${extension}"])
+  return if exists(file) then readFileBytes(file) else null
+
+export val createDirectoryPatternProvider = (directory: String, extension: String = ".gz"): PatternProvider =>
+  { "get": (station: StopID) => get(directory, extension, station) }

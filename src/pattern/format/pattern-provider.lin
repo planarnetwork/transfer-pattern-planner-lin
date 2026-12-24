@@ -1,0 +1,10 @@
+// Where one station's patterns come from.
+//
+// The station names the thing to fetch, so nothing has to hold an index of where each one is.
+
+import { StopID } from "../../gtfs/stop-table"
+
+export type PatternProvider = {
+  // The compressed patterns of a station, or Null where the feed has none for it
+  "get": (StopID) => UInt8[] | Null | Error
+}

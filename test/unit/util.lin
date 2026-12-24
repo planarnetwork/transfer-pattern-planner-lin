@@ -1,0 +1,23 @@
+import { for, map, repeat } from "std/iter"
+import { collect } from "std/stream"
+import { gzip } from "std/compress"
+import { utf8Bytes } from "std/encoding"
+import { StopID, StopIdx, StopTable, createStopTable, intern, indexOfStop, nameOf } from "../../src/gtfs/stop-table"
+
+// A stop table with the given stations numbered in the order they are given
+export val stopsFor = (codes: StopID[]): StopTable =>
+  val stops = createStopTable()
+  codes.for(code => stops.intern(code))
+  return stops
+
+// The index of a station, for a spec that has to ask in the terms the planner works in
+export val at = (stops: StopTable, code: StopID): StopIdx =>
+  stops.indexOfStop(code)
+
+// Name the stops of each pattern, so that a spec can say what it means
+export val named = (stops: StopTable, patterns: StopIdx[][]): StopID[][] =>
+  patterns.map(pattern => pattern.map(stop => stops.nameOf(stop)))
+
+// A text as the bytes of a gzip file
+export val gzipped = (text: String): UInt8[] | Error =>
+  repeat(utf8Bytes(text), 1).gzip().collect()

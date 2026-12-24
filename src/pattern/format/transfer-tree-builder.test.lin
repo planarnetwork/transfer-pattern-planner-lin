@@ -1,0 +1,93 @@
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { map } from "std/iter"
+import { contains } from "std/string"
+import { at, named, stopsFor } from "../../../test/unit/util"
+import { StopTable, createStopTable, indexOfStop } from "../../gtfs/stop-table"
+import { createTransferTreeBuilder, read } from "./transfer-tree-builder"
+import { TransferTreeRepository, getPatterns, nodeCount } from "../repository/transfer-tree-repository"
+
+// The lines as they are written, spelled out rather than produced by the code that reads them
+// back:
+//
+//   0LSTCBGELYNRW   the whole pattern, sharing nothing with the line above
+//   2NRW            LST CBG, then NRW      -> LST CBG NRW
+//   1NRW            LST, then NRW          -> LST NRW
+val londonToNorwich = ["0LSTCBGELYNRW", "2NRW", "1NRW"]
+
+val nodesOf = (lines: String[]): Int32 =>
+  val tree = createTransferTreeBuilder(createStopTable()).read(lines)
+  return if tree is Error then -1 else tree.nodeCount()
+
+// The patterns between two stations, named, so an expectation can say what it means
+val between = (lines: String[], origin: String, destination: String): String[][] =>
+  val stops = createStopTable()
+  val tree = createTransferTreeBuilder(stops).read(lines)
+  return if tree is Error then
+    [[tree["message"]]]
+  else
+    named(stops, tree.getPatterns(at(stops, origin), at(stops, destination)))
+
+val numbering = (): Int32[] =>
+  val stops = createStopTable()
+  createTransferTreeBuilder(stops).read(londonToNorwich)
+  return ["LST", "CBG", "ELY", "NRW"].map(code => stops.indexOfStop(code))
+
+val alreadyNumbered = (): String[][] =>
+  val stops = stopsFor(["NRW", "LST"])
+  val tree = createTransferTreeBuilder(stops).read(["0LSTNRW"])
+  return if tree is Error then
+    [[tree["message"]]]
+  else
+    named(stops, tree.getPatterns(at(stops, "LST"), at(stops, "NRW")))
+
+val refusal = (): String =>
+  val tree = createTransferTreeBuilder(createStopTable()).read(["0LSTNRW", "0EDBGLQ", "0LSTCBGNRW"])
+  return if tree is Error then tree["message"] else ""
+
+run(suite("TransferTreeBuilder", [
+  // twelve stations laid out flat, six once the beginnings they share are held once
+  test("holds a stop two patterns share once", () =>
+    [expect(nodesOf(londonToNorwich)).toBe(6)]
+  ),
+
+  test("reads every pattern of a line back out", () =>
+    [
+      expect(between(londonToNorwich, "LST", "NRW")).toBe([[], ["CBG"], ["CBG", "ELY"]])
+    ]
+  ),
+
+  test("numbers every station it meets in the table it was given, as it meets it", () =>
+    [expect(numbering()).toBe([0, 1, 2, 3])]
+  ),
+
+  test("finds a station the feed numbered first already numbered", () =>
+    [expect(alreadyNumbered()).toBe([[]])]
+  ),
+
+  // ":" is one past "9", so ten stations are shared
+  test("counts shared stations past nine into the characters above it", () =>
+    [
+      expect(between(["0AAABBBCCCDDDEEEFFFGGGHHHIIIJJJKKK", ":ZZZ"], "AAA", "ZZZ")).toBe([["BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH", "III", "JJJ"]])
+    ]
+  ),
+
+  test("ignores a blank line, which a file ends with", () =>
+    [expect(nodesOf(["0LSTNRW", ""])).toBe(2)]
+  ),
+
+  test("keeps the patterns of each origin apart", () =>
+    val lines = ["0EUSMAN", "0LSTCBGNRW"]
+    return [
+      expect(between(lines, "EUS", "MAN")).toBe([[]]),
+      expect(between(lines, "LST", "NRW")).toBe([["CBG"]]),
+      expect(between(lines, "EUS", "NRW")).toBe([])
+    ]
+  ),
+
+  // only the origin being read is held, so going back to one would drop what was found first
+  test("refuses a file that returns to a station it had left", () =>
+    [
+      expect(refusal()).toSatisfy(message => message.contains("returns to a station it had already left"))
+    ]
+  )
+]))

@@ -1,0 +1,136 @@
+// Reads a file into the tree it describes. One builder reads one file.
+//
+// The shared count at the front of a line already names the node it hangs from, so nothing is
+// rebuilt on the way in: no path per line, and no string per pattern.
+//
+// The tree names a stop in 16 bits, so a file and a feed naming more than 65,536 stations between
+// them is refused.
+
+import { push, length } from "std/array"
+import { for, range, reduce } from "std/iter"
+import { byteAt, lengthBytes, substringBytes } from "std/string"
+import { StopIdx, StopTable, intern } from "../../gtfs/stop-table"
+import { CODE_WIDTH, sharedStops } from "./pattern-format"
+import { TransferTreeNodes, createTransferTreeNodes, NO_NODE, add, stopAt, stopColumn, parentColumn } from "../repository/transfer-tree-nodes"
+import { StationTransferTree, createStationTransferTree } from "../repository/station-transfer-tree"
+import { TransferTreeRepository, createTransferTreeRepository } from "../repository/transfer-tree-repository"
+
+val STOP_LIMIT = 65536
+
+export type TransferTreeBuilder = {
+  "stops": StopTable,
+  "nodes": TransferTreeNodes,
+  "from": { StopIdx: StationTransferTree },
+  // station codes by their characters, so a line is not cut up for a station already seen
+  "ids": { Int32: StopIdx },
+  // the node at each depth of the line before, which is what a shared count points into
+  "stack": Int32[],
+  // the station whose patterns are being read
+  "origin": StopIdx | Null,
+  "open": { StopIdx: Int32[] },
+  "failure": Error | Null
+}
+
+export val createTransferTreeBuilder = (stops: StopTable): TransferTreeBuilder =>
+  {
+    "stops": stops,
+    "nodes": createTransferTreeNodes(),
+    "from": {},
+    "ids": {},
+    "stack": [],
+    "origin": null,
+    "open": {},
+    "failure": null
+  }
+
+val fail = (builder: TransferTreeBuilder, message: String): Null =>
+  builder["failure"] = { "type": "error", "message": message }
+  return null
+
+// Keyed by characters rather than string, so a national file cuts out its station codes once each
+val idOf = (builder: TransferTreeBuilder, line: String, at: Int32): StopIdx =>
+  val key = range(0, CODE_WIDTH).reduce(0, (key, i) => (key << 8) | line.byteAt(at + i))
+
+  val known = builder["ids"][key]
+  if known != null then
+    return known
+
+  val id = builder["stops"].intern(line.substringBytes(at, at + CODE_WIDTH))
+  if id >= STOP_LIMIT then
+    builder.fail("A feed and its patterns may name up to ${STOP_LIMIT} stations, and these name more")
+  builder["ids"][key] = id
+  return id
+
+val closeOrigin = (builder: TransferTreeBuilder): Null =>
+  val origin = builder["origin"]
+  if origin == null then
+    return null
+
+  if builder["from"][origin] != null then
+    return builder.fail(
+      "Transfer patterns are written in order, so every pattern from a station is together in the file. This one returns to a station it had already left, which would lose the patterns read the first time."
+    )
+
+  builder["from"][origin] = createStationTransferTree(builder["open"])
+  builder["open"] = {}
+  return null
+
+// A sorted file finishes with one origin before starting the next, so only the origin being read
+// is held as a map and it is packed down as soon as the file leaves it
+val addPattern = (builder: TransferTreeBuilder, origin: StopIdx, destination: StopIdx, node: Int32): Null =>
+  if origin != builder["origin"] then
+    builder.closeOrigin()
+    builder["origin"] = origin
+
+  val ending = builder["open"][destination]
+  if ending == null then
+    builder["open"][destination] = [node]
+  else
+    ending.push(node)
+  return null
+
+val addLine = (builder: TransferTreeBuilder, line: String): Null =>
+  val shared = sharedStops(line)
+  val stack = builder["stack"]
+  val nodes = builder["nodes"]
+
+  var node = if shared == 0 then NO_NODE else stack[shared - 1]
+  var depth = shared
+  range(1, line.lengthBytes(), CODE_WIDTH).for(at =>
+    node = nodes.add(builder.idOf(line, at), node)
+    if depth < stack.length() then
+      stack[depth] = node
+    else
+      stack.push(node)
+    depth = depth + 1
+  )
+
+  if builder["failure"] == null then
+    builder.addPattern(nodes.stopAt(stack[0]), nodes.stopAt(node), node)
+  return null
+
+// A file ends with a blank line, and a line of nothing but its count names no pattern
+val readLine = (builder: TransferTreeBuilder, line: String): Null =>
+  if line.lengthBytes() > 1 && builder["failure"] == null then
+    builder.addLine(line)
+  return null
+
+val finish = (builder: TransferTreeBuilder): TransferTreeRepository | Error =>
+  if builder["failure"] == null then
+    builder.closeOrigin()
+
+  return builder["failure"] ?? createTransferTreeRepository(
+    builder["nodes"].stopColumn(),
+    builder["nodes"].parentColumn(),
+    builder["from"]
+  )
+
+export val read = (builder: TransferTreeBuilder, lines: String[]): TransferTreeRepository | Error =>
+  lines.for(line => builder.readLine(line))
+  return builder.finish()
+
+export val read = (builder: TransferTreeBuilder, lines: Stream<String>): TransferTreeRepository | Error =>
+  val done = lines.for(line => builder.readLine(line))
+  return match done
+    is Error => done
+    else => builder.finish()

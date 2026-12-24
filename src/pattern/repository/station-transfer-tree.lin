@@ -1,0 +1,67 @@
+// The patterns leaving one station, by where they end. A trie, strictly: the sharing is on the
+// stations a pattern begins with, never the ones it ends with.
+//
+// A national feed runs patterns between nearly four million pairs, so everything one origin knows
+// goes into a single array:
+//
+//     [ count, destination..., offset..., end node... ]
+//
+// `count` destinations in order, then `count + 1` offsets into the end nodes that follow, one per
+// destination and a last saying where they finish.
+
+import { push, length, slice, sortBy, arrayAllocateFilled } from "std/array"
+import { for, range, while } from "std/iter"
+import { keys } from "std/object"
+import { StopIdx } from "../../gtfs/stop-table"
+
+export type StationTransferTree = { "data": Int32[] }
+
+// The destinations are put in order so they can be searched
+export val createStationTransferTree = (patterns: { StopIdx: Int32[] }): StationTransferTree =>
+  val destinations = patterns.keys().sortBy(destination => destination)
+  val count = destinations.length()
+  var total = 0
+  destinations.for(destination => total = total + (patterns[destination] ?? []).length())
+
+  val data: Int32[] = arrayAllocateFilled(2 + count * 2 + total, 0)
+  val ends = 2 + count * 2
+  data[0] = count
+
+  var at = 0
+  range(0, count).for(i =>
+    val nodes = patterns[destinations[i]] ?? []
+    data[1 + i] = destinations[i]
+    data[1 + count + i] = at
+    nodes.for((node, j) => data[ends + at + j] = node)
+    at = at + nodes.length()
+  )
+  data[1 + count * 2] = at
+
+  return { "data": data }
+
+// In order, so this halves the search rather than walking what a busy origin reaches
+val search = (data: Int32[], destination: StopIdx, count: Int32): Int32 | Null =>
+  var low = 0
+  var high = count
+  while(() =>
+    if low >= high then return false
+
+    val middle = (low + high) / 2
+    if data[1 + middle] < destination then
+      low = middle + 1
+    else
+      high = middle
+    return true
+  )
+  return if low < count && data[1 + low] == destination then low else null
+
+// The node each pattern to this destination ends on
+export val endsAt = (tree: StationTransferTree, destination: StopIdx): Int32[] | Null =>
+  val data = tree["data"]
+  val count = data[0]
+  val found = search(data, destination, count)
+  if found == null then
+    return null
+
+  val ends = 2 + count * 2
+  return data.slice(ends + data[1 + count + found], ends + data[2 + count + found])

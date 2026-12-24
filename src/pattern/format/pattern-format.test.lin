@@ -1,0 +1,102 @@
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { slice } from "std/array"
+import { utf8Bytes } from "std/encoding"
+import { contains } from "std/string"
+import { gzipped } from "../../../test/unit/util"
+import { sharedStops, encodingOf, compressionFor, checkCodeWidths } from "./pattern-format"
+
+val patterns = "0LSTCBGELYNRW\n2NRW\n1NRW\n"
+
+val head = (text: String): UInt8[] =>
+  val bytes = utf8Bytes(text)
+  return bytes.slice(0, 64)
+
+// the start of a brotli stream of the patterns
+val brotliHead: UInt8[] = [
+  27,
+  55,
+  0,
+  248,
+  141,
+  148,
+  110,
+  222,
+  68,
+  85
+]
+
+val failsWith = (result: Null | Error, part: String): Boolean =>
+  result is Error && result["message"].contains(part)
+
+run(suite("PatternFormat", [
+  test("reads the count a line begins with", () =>
+    [
+      expect(sharedStops("0LSTNRW")).toBe(0),
+      expect(sharedStops("2NRW")).toBe(2)
+    ]
+  ),
+
+  // ":" is one past "9", and ";" the one after that
+  test("reads a count past nine from the characters above it", () =>
+    [
+      expect(sharedStops(":ZZZ")).toBe(10),
+      expect(sharedStops(";ZZZ")).toBe(11)
+    ]
+  ),
+
+  test("reads a file that is already plain", () =>
+    [expect(encodingOf(head(patterns))).toBe("plain")]
+  ),
+
+  test("reads a file written with carriage returns", () =>
+    [expect(encodingOf(head("0LSTCBGELYNRW\r\n2NRW\r\n"))).toBe("plain")]
+  ),
+
+  test("reads a line that has not ended yet", () =>
+    [expect(encodingOf(head("0LSTNRW"))).toBe("plain")]
+  ),
+
+  test("recognises brotli", () =>
+    [expect(encodingOf(brotliHead)).toBe("brotli")]
+  ),
+
+  test("recognises gzip", () =>
+    val bytes = gzipped(patterns)
+    return [expect(if bytes is Error then "error" else encodingOf(bytes)).toBe("gzip")]
+  ),
+
+  test("has nothing to decompress in nothing at all", () =>
+    val nothing: UInt8[] = []
+    return [expect(encodingOf(nothing)).toBe("plain")]
+  ),
+
+  test("gzips a file named for it", () =>
+    [
+      expect(compressionFor("transfer-patterns.gz")).toBe("gzip"),
+      expect(compressionFor(".gz")).toBe("gzip")
+    ]
+  ),
+
+  test("takes anything else to be brotli", () =>
+    [
+      expect(compressionFor("transfer-patterns.br")).toBe("brotli"),
+      expect(compressionFor(".br")).toBe("brotli")
+    ]
+  ),
+
+  test("passes stations a line can be read back with", () =>
+    [expect(checkCodeWidths(["NRW", "LST"])).toBe(null)]
+  ),
+
+  test("rejects a station code of the wrong width", () =>
+    [
+      expect(checkCodeWidths(["NRW", "PADDINGTON"])).toSatisfy(r => failsWith(r, "3 character station codes"))
+    ]
+  ),
+
+  test("says how many are wrong and names the first of them", () =>
+    [
+      expect(checkCodeWidths(["NRW", "PADDINGTON", "EU"])).toSatisfy(r => failsWith(r, "2 of 3 are a different length, starting with \"PADDINGTON\", \"EU\""))
+    ]
+  )
+]))

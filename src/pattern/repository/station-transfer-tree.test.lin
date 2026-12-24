@@ -1,0 +1,76 @@
+import { expect, toBe, toBeNull, test, suite, run } from "std/test"
+import { map, every } from "std/iter"
+import { StationTransferTree, createStationTransferTree, endsAt } from "./station-transfer-tree"
+
+val from = (patterns: [Int32, Int32[]][]): StationTransferTree =>
+  val byDestination: { Int32: Int32[] } = {}
+  patterns.every(pattern =>
+    byDestination[pattern[0]] = pattern[1]
+    return true
+  )
+  return createStationTransferTree(byDestination)
+
+val destinations = [
+  2,
+  4,
+  6,
+  8,
+  10,
+  12,
+  14,
+  16,
+  18,
+  20,
+  22
+]
+
+val many = (): StationTransferTree =>
+  from(destinations.map(d => [d, [d * 10]]))
+
+run(suite("StationTransferTree", [
+  test("gives back the patterns to each destination", () =>
+    val patterns = from([[5, [10, 11]], [9, [12]]])
+    return [
+      expect(patterns.endsAt(5)).toBe([10, 11]),
+      expect(patterns.endsAt(9)).toBe([12])
+    ]
+  ),
+
+  test("gives nothing for a destination it holds no pattern to", () =>
+    [expect(from([[5, [10]]]).endsAt(9)).toBeNull()]
+  ),
+
+  // the destinations are searched rather than scanned, so a miss in the middle has to land
+  test("gives nothing for a destination between two it does hold", () =>
+    [expect(from([[1, [10]], [9, [11]]]).endsAt(5)).toBeNull()]
+  ),
+
+  test("gives nothing for a destination past either end of what it holds", () =>
+    val patterns = from([[3, [10]], [5, [11]]])
+    return [
+      expect(patterns.endsAt(1)).toBeNull(),
+      expect(patterns.endsAt(9)).toBeNull()
+    ]
+  ),
+
+  test("finds a destination wherever it falls among the others", () =>
+    val patterns = many()
+    return [
+      expect(destinations.map(d => patterns.endsAt(d))).toBe(destinations.map(d => [d * 10])),
+      expect(destinations.every(d => patterns.endsAt(d + 1) == null)).toBe(true)
+    ]
+  ),
+
+  test("takes the destinations in any order and searches them in order", () =>
+    val patterns = from([[9, [12]], [1, [10]], [5, [11]]])
+    return [
+      expect(patterns.endsAt(1)).toBe([10]),
+      expect(patterns.endsAt(5)).toBe([11]),
+      expect(patterns.endsAt(9)).toBe([12])
+    ]
+  ),
+
+  test("holds an origin that reaches nowhere", () =>
+    [expect(from([]).endsAt(1)).toBeNull()]
+  )
+]))

@@ -1,0 +1,49 @@
+import { expect, toBe, toBeNull, toSatisfy, test, suite, run } from "std/test"
+import { writeFile, withTempDir } from "std/fs"
+import { join } from "std/path"
+import { contains, fromUtf8 } from "std/string"
+import { createDirectoryPatternProvider } from "./directory-pattern-provider"
+
+val read = (extension: String, station: String): String =>
+  val result = withTempDir(dir =>
+    writeFile(join([dir, "LST${extension}"]), "the patterns")
+    val bytes = createDirectoryPatternProvider(dir, extension)["get"](station)
+    return if bytes == null then
+      "nothing"
+    else if bytes is Error then
+      bytes["message"]
+    else
+      match fromUtf8(bytes)
+        is String => "file"
+        else => "bytes"
+  )
+  return if result is Error then result["message"] else result
+
+val missingDirectory = (): UInt8[] | Null | Error =>
+  createDirectoryPatternProvider("/no/such/place")["get"]("LST")
+
+val climbing = (): String =>
+  val result = createDirectoryPatternProvider("/data/stations")["get"]("../../etc/passwd")
+  return if result is Error then result["message"] else ""
+
+run(suite("DirectoryPatternProvider", [
+  test("reads the file named for the station", () =>
+    [expect(read(".gz", "LST")).toBe("file")]
+  ),
+
+  test("takes the extension the files were written with", () =>
+    [expect(read(".txt", "LST")).toBe("file")]
+  ),
+
+  test("gives nothing for a station with no file, which is not a failure to read one", () =>
+    [expect(read(".gz", "ZZZ")).toBe("nothing")]
+  ),
+
+  test("gives nothing when the directory is not there at all", () =>
+    [expect(missingDirectory()).toBeNull()]
+  ),
+
+  test("refuses a station that would climb out of the directory", () =>
+    [expect(climbing()).toSatisfy(m => m.contains("3 character station codes"))]
+  )
+]))

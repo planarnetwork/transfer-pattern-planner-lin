@@ -1,0 +1,79 @@
+// Reads the transfer patterns for a whole feed from the file `pattern generation` writes.
+//
+// The stations are numbered in the table this is given, which is the one the feed is read against,
+// so the two speak of a station the same way. A file is named by its path or given as its bytes,
+// and is read as a stream. Only gzip and plain files can be read, there being no brotli in Lin's
+// standard library.
+
+import { slice } from "std/array"
+import { repeat, take } from "std/iter"
+import { readStream, chunks, collect, lines as splitLines } from "std/stream"
+import { gunzip } from "std/compress"
+import { StopTable } from "../../gtfs/stop-table"
+import { PatternEncoding, encodingOf } from "./pattern-format"
+import { createTransferTreeBuilder, read } from "./transfer-tree-builder"
+import { TransferTreeRepository } from "../repository/transfer-tree-repository"
+
+// Where a pattern file is: the path of one, or its bytes
+export type PatternSource = String | UInt8[]
+
+// How much of the front of a file to look at before deciding what it is
+val SNIFF_WIDTH = 64
+
+// Whether the bytes are still compressed. This is worked out from the bytes themselves, so it is
+// only worth passing where that is somehow wrong: false reads them as they are, true decompresses
+// them.
+export type LoadPatternOptions = { "compressed": Boolean | Null }
+
+export type PatternLoader = { "stops": StopTable }
+
+export val createPatternLoader = (stops: StopTable): PatternLoader =>
+  { "stops": stops }
+
+val bytesOf = (source: PatternSource): Stream<UInt8[]> =>
+  match source
+    is String => readStream(source)
+    else => repeat(source, 1)
+
+val headOf = (source: PatternSource): UInt8[] | Error =>
+  match source
+    is String =>
+      readStream(source)
+        .chunks(SNIFF_WIDTH)
+        .take(1)
+        .collect()
+    else => source.slice(0, SNIFF_WIDTH)
+
+// A caller who knows what they have knows better than a guess at the front of it. Saying a plain
+// looking file is compressed leaves brotli, which is what a file is written with by default.
+val encodingFor = (head: UInt8[], compressed: Boolean | Null): PatternEncoding =>
+  val found = encodingOf(head)
+  return if compressed == false then
+    "plain"
+  else if compressed == true && found == "plain" then
+    "brotli"
+  else
+    found
+
+// The lines of a pattern file, decompressed
+export val lines = (loader: PatternLoader, source: PatternSource, options: LoadPatternOptions = {}): Stream<String> | Error =>
+  val head = headOf(source)
+  if head is Error then
+    return head
+
+  val encoding = encodingFor(head, options["compressed"])
+  return if encoding == "plain" then
+    bytesOf(source).splitLines()
+  else if encoding == "gzip" then
+    bytesOf(source).gunzip().splitLines()
+  else
+    {
+      "type": "error",
+      "message": "Transfer patterns are brotli compressed, which Lin cannot decompress. Write them as gzip, to a file ending .gz"
+    }
+
+export val load = (loader: PatternLoader, source: PatternSource, options: LoadPatternOptions = {}): TransferTreeRepository | Error =>
+  val found = loader.lines(source, options)
+  return match found
+    is Error => found
+    else => createTransferTreeBuilder(loader["stops"]).read(found)

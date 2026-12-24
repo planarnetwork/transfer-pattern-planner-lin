@@ -1,0 +1,36 @@
+// Writes transfer patterns to a gzip file, one line per pattern.
+//
+// The lines are not in any order, since a station is planned whenever a worker gets to it, and
+// they are not yet folded into a tree: that needs every pattern the run finds, so it is left to
+// TransferPatternMerge once the last station is done.
+//
+// Lin's streams are pulled rather than written to, so the lines are collected in a plain file
+// beside the output and compressed when the file is closed.
+
+import { length } from "std/array"
+import { join } from "std/string"
+import { writeFile, appendFile, rm } from "std/fs"
+import { readStream, writeStream, drain } from "std/stream"
+import { gzip } from "std/compress"
+
+export type TransferPatternFile = { "file": String, "plain": String }
+
+export val createTransferPatternFile = (file: String): TransferPatternFile | Error =>
+  val plain = "${file}.plain"
+  val started = writeFile(plain, "")
+  return if started is Error then started else { "file": file, "plain": plain }
+
+// Write the lines of one station's patterns
+export val store = (patterns: TransferPatternFile, lines: String[]): Null | Error =>
+  if lines.length() == 0 then
+    return null
+
+  return appendFile(patterns["plain"], "${lines.join("\n")}\n")
+
+// Finish the file. Nothing has reached the output until this returns.
+export val close = (patterns: TransferPatternFile): Null | Error =>
+  val written = drain(readStream(patterns["plain"]).gzip().writeStream(patterns["file"]))
+  if written is Error then
+    return written
+
+  return rm(patterns["plain"], null)

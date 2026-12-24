@@ -1,0 +1,70 @@
+// Every pattern in a file, holding each stop it shares with another pattern once.
+//
+// Nothing walks down it, only up, so a node is its stop and the node before it. A pattern is the
+// node its last stop sits at, and reading one back is climbing to the root.
+
+import { push, length, reverse, slice, sortBy } from "std/array"
+import { for, while } from "std/iter"
+import { StopIdx } from "../../gtfs/stop-table"
+import { NO_NODE } from "./transfer-tree-nodes"
+import { StationTransferTree, endsAt } from "./station-transfer-tree"
+import { TransferPatternRepository } from "./transfer-pattern-repository"
+
+export type TransferTreeRepository = {
+  // the stop at each node
+  "stop": UInt16[],
+  // the node before it, NO_NODE at a first stop
+  "parent": Int32[],
+  // for each origin, the patterns from it by where they end
+  "from": { StopIdx: StationTransferTree }
+}
+
+export val createTransferTreeRepository = (stop: UInt16[], parent: Int32[], from: { StopIdx: StationTransferTree }): TransferTreeRepository =>
+  {
+    "stop": stop,
+    "parent": parent,
+    "from": from
+  }
+
+// How many nodes it holds, which is what sharing the stations of a pattern buys
+export val nodeCount = (repository: TransferTreeRepository): Int32 =>
+  repository["stop"].length()
+
+val endsBetween = (repository: TransferTreeRepository, origin: StopIdx, destination: StopIdx): Int32[] | Null =>
+  val tree = repository["from"][origin]
+  return if tree == null then null else tree.endsAt(destination)
+
+val stopsOf = (repository: TransferTreeRepository, end: Int32, origin: StopIdx): StopIdx[] =>
+  val stops: StopIdx[] = []
+  var node = end
+  // climbing runs last stop first, which is the order travelled in when the end it hangs from is
+  // the destination rather than the origin
+  while(() =>
+    if node == NO_NODE then return false
+
+    stops.push(repository["stop"][node])
+    node = repository["parent"][node]
+    return true
+  )
+
+  val ordered = if repository["stop"][end] == origin then stops else stops.reverse()
+  return ordered.slice(1, ordered.length() - 1)
+
+// The stations between the two ends, shortest first. The ends are what was asked for
+export val getPatterns = (repository: TransferTreeRepository, origin: StopIdx, destination: StopIdx): StopIdx[][] =>
+  // a pattern is held once for both directions, so it hangs off whichever of its two ends the
+  // file wrote first, and a journey the other way round is the same pattern read backwards
+  val ends = repository.endsBetween(origin, destination) ?? repository.endsBetween(destination, origin)
+  if ends == null then
+    return []
+
+  val patterns: StopIdx[][] = []
+  ends.for(end => patterns.push(repository.stopsOf(end, origin)))
+
+  return patterns.sortBy(pattern => pattern.length())
+
+export val toTransferPatternRepository = (repository: TransferTreeRepository): TransferPatternRepository =>
+  {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) => repository.getPatterns(origin, destination),
+    "prepare": (origins: StopIdx[]) => null
+  }

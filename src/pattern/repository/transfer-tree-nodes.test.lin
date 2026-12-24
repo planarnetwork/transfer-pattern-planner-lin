@@ -1,0 +1,51 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { for, range } from "std/iter"
+import { createTransferTreeNodes, TransferTreeNodes, NO_NODE, add, stopAt, size, stopColumn, parentColumn } from "./transfer-tree-nodes"
+
+val grown = (): TransferTreeNodes =>
+  val nodes = createTransferTreeNodes()
+  range(0, 5000).for(i => nodes.add(i % 2789, if i == 0 then NO_NODE else i - 1))
+  return nodes
+
+run(suite("TransferTreeNodes", [
+  test("numbers the nodes as they are added", () =>
+    val nodes = createTransferTreeNodes()
+    return [
+      expect(nodes.add(7, NO_NODE)).toBe(0),
+      expect(nodes.add(8, 0)).toBe(1),
+      expect(nodes.size()).toBe(2)
+    ]
+  ),
+
+  test("holds the stop and the node before it", () =>
+    val nodes = createTransferTreeNodes()
+    val first = nodes.add(7, NO_NODE)
+    val second = nodes.add(8, first)
+    val stops: UInt16[] = [7, 8]
+    return [
+      expect(nodes.stopAt(second)).toBe(8),
+      expect(nodes.stopColumn()).toBe(stops),
+      expect(nodes.parentColumn()).toBe([NO_NODE, 0])
+    ]
+  ),
+
+  test("holds columns of just the nodes that were added", () =>
+    val nodes = createTransferTreeNodes()
+    nodes.add(7, NO_NODE)
+    return [
+      expect(nodes.stopColumn().length()).toBe(1),
+      expect(nodes.parentColumn().length()).toBe(1)
+    ]
+  ),
+
+  test("keeps every node as it grows", () =>
+    val nodes = grown()
+    return [
+      expect(nodes.size()).toBe(5000),
+      expect(nodes.stopAt(4999)).toBe(4999 % 2789),
+      expect(nodes.parentColumn()[4999]).toBe(4998),
+      expect(nodes.stopColumn().length()).toBe(5000)
+    ]
+  )
+]))

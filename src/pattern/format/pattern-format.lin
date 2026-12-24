@@ -1,0 +1,72 @@
+// Lin's standard library has gzip and no brotli, so a pattern file is read and written as gzip
+// alone. A brotli file is still recognised, so that it can be refused by name.
+
+import { length } from "std/array"
+import { endsWith, lengthBytes, byteAt, join } from "std/string"
+import { filter, map, take, find, range, reduce } from "std/iter"
+import { StopID } from "../../gtfs/stop-table"
+
+// Characters in a station code. Every code is this wide, so a line is cut up rather than split
+export val CODE_WIDTH = 3
+
+// The character a shared count of nothing is written as. Counting up from it rather than writing a
+// digit means a count above nine carries on past `9` instead of overflowing.
+export val NONE_SHARED = 48
+
+// How many leading stations a line takes from the line before it
+export val sharedStops = (line: String): Int32 =>
+  line.byteAt(0) - NONE_SHARED
+
+// A code of another width would run into the one after it, and the whole line would come back wrong
+export val checkCodeWidths = (stopIds: StopID[]): Null | Error =>
+  val wrong = stopIds.filter(stop => stop.lengthBytes() != CODE_WIDTH)
+  if wrong.length() == 0 then
+    return null
+
+  val first = wrong
+    .take(5)
+    .map(stop => "\"${stop}\"")
+    .join(", ")
+  return {
+    "type": "error",
+    "message": "Transfer patterns are written with ${CODE_WIDTH} character station codes, but ${wrong.length()} of ${stopIds.length()} are a different length, starting with ${first}"
+  }
+
+export type PatternCompression = "brotli" | "gzip"
+
+// What a pattern file turns out to hold: one of the two compressed forms, or the lines themselves
+export type PatternEncoding = "brotli" | "gzip" | "plain"
+
+// What a file called this is compressed with. `.gz` is gzip and anything else is brotli
+export val compressionFor = (name: String): PatternCompression =>
+  if name.endsWith(".gz") then "gzip" else "brotli"
+
+val looksPlain = (head: UInt8[]): Boolean =>
+  // nothing to decompress, and nothing to read either
+  if head.length() == 0 then
+    return true
+
+  // the first line of a file shares nothing with the line above it, so its count is a digit
+  val shared = head[0] - NONE_SHARED
+  if shared < 0 || shared > 9 then
+    return false
+
+  // the end of the first line, however the file writes it, or the first unprintable byte
+  val stop = head.find(byte => byte < 32 || byte > 126)
+  return stop == null || stop == 10 || stop == 13
+
+// What the bytes at the front of a pattern file say it is. A plain file is lines of front coded
+// ASCII; gzip has two magic bytes of its own, and a brotli stream reaches an unprintable byte
+// within a character or two.
+export val encodingOf = (head: UInt8[]): PatternEncoding =>
+  if head.length() >= 3 && head[0] == 31 && head[1] == 139 && head[2] == 8 then
+    "gzip"
+  else if looksPlain(head) then
+    "plain"
+  else
+    "brotli"
+
+// A name for the working file of a station or a bucket, from its character codes rather than from
+// itself, so a code that is not a filename stays one and two of them never share a file.
+export val workFileName = (key: String): Int32 =>
+  range(0, key.lengthBytes()).reduce(0, (name, at) => (name << 8) | key.byteAt(at))

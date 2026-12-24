@@ -1,0 +1,29 @@
+// Writes sorted lines as the tree they describe, each saying what it adds to the one before it.
+//
+// Every line is one pattern, so nothing marks a pattern a longer one runs through. The lines have
+// to arrive in order, and one coder covers one run of them.
+
+import { range, find } from "std/iter"
+import { lengthBytes, byteAt, substringBytes, fromCharCode } from "std/string"
+import { CODE_WIDTH, NONE_SHARED } from "./pattern-format"
+
+export type FrontCoder = { "previous": String }
+
+export val createFrontCoder = (): FrontCoder =>
+  { "previous": "" }
+
+// Half a station is not a shared station, so characters in common round down to the last code
+val sharedWith = (coder: FrontCoder, line: String): Int32 =>
+  val previous = coder["previous"]
+  val limit = if line.lengthBytes() < previous.lengthBytes() then
+    line.lengthBytes()
+  else
+    previous.lengthBytes()
+  val differs = range(0, limit).find(at => line.byteAt(at) != previous.byteAt(at))
+  return (differs ?? limit) / CODE_WIDTH
+
+export val code = (coder: FrontCoder, line: String): String =>
+  val shared = coder.sharedWith(line)
+  coder["previous"] = line
+  val rest = line.substringBytes(shared * CODE_WIDTH, line.lengthBytes())
+  return "${fromCharCode(NONE_SHARED + shared)}${rest}"

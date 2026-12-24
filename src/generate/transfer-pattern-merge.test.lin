@@ -1,0 +1,117 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { filter, map, repeat } from "std/iter"
+import { startsWith, fromUtf8, join, split } from "std/string"
+import { join as joinPath } from "std/path"
+import { writeFileBytes, readFileBytes, ls, withTempDir } from "std/fs"
+import { collect } from "std/stream"
+import { gunzip } from "std/compress"
+import { gzipped } from "../../test/unit/util"
+import { readPaths, PatternPath } from "../pattern/format/pattern-reader"
+import { createTransferPatternMerge, merge } from "./transfer-pattern-merge"
+
+val part = (dir: String, name: String, lines: String[]): String =>
+  val file = joinPath([dir, name])
+  val bytes = gzipped("${lines.join("\n")}\n")
+  if bytes is Error then
+    return bytes["message"]
+
+  writeFileBytes(file, bytes)
+  return file
+
+val textOf = (file: String): String =>
+  val compressed = readFileBytes(file)
+  if compressed is Error then
+    return compressed["message"]
+
+  val bytes = repeat(compressed, 1).gunzip().collect()
+  if bytes is Error then
+    return bytes["message"]
+
+  val text = fromUtf8(bytes)
+  return if text is Error then text["message"] else text
+
+type Merged = { "patterns": Int32, "text": String, "left": Int32 }
+
+// Merge the parts, each a list of lines, in a directory of their own
+val merged = (parts: String[][], output: String): Merged =>
+  val result = withTempDir(dir =>
+    val inputs = parts.map((lines, i) => part(dir, "part${i}.gz", lines))
+    val out = joinPath([dir, output])
+    val done = createTransferPatternMerge(dir).merge(inputs, out)
+    if done is Error then
+      return {
+        "patterns": -1,
+        "text": done["message"],
+        "left": 0
+      }
+
+    val files = ls(dir, null)
+    val left = if files is Error then
+      -1
+    else
+      files.filter(file => file.startsWith("patterns-")).length()
+    return {
+      "patterns": done["patterns"],
+      "text": textOf(out),
+      "left": left
+    }
+  )
+  return if result is Error then
+    {
+      "patterns": -1,
+      "text": result["message"],
+      "left": 0
+    }
+  else
+    result
+
+// The patterns of the merged file, in the order it wrote them, which is what the merge is for
+val paths = (result: Merged): PatternPath[] =>
+  readPaths(result["text"].split("\n"))
+
+run(suite("TransferPatternMerge", [
+  test("puts every pattern in order", () =>
+    val result = merged([["NRWCBGLST", "NRWLST", "BHMNCLEDB"], ["BHMEDB", "NRWCBGBFRLST"]], "out.gz")
+    return [
+      expect(result["patterns"]).toBe(5),
+      expect(paths(result)).toBe([
+        ["BHM", "EDB"],
+        ["BHM", "NCL", "EDB"],
+        ["NRW", "CBG", "BFR", "LST"],
+        ["NRW", "CBG", "LST"],
+        ["NRW", "LST"]
+      ])
+    ]
+  ),
+
+  test("keeps one copy of a pattern found from both ends", () =>
+    val result = merged([["BHMNRW", "BHMEUSNRW"], ["BHMNRW", "BHMLSTNRW"]], "out.gz")
+    return [
+      expect(result["patterns"]).toBe(3),
+      expect(paths(result)).toBe([["BHM", "EUS", "NRW"], ["BHM", "LST", "NRW"], ["BHM", "NRW"]])
+    ]
+  ),
+
+  test("clears up after itself", () =>
+    [expect(merged([["NRWLST"]], "out.gz")["left"]).toBe(0)]
+  ),
+
+  test("writes front coded lines", () =>
+    [
+      expect(merged([["NRWCBGLST", "NRWLST"]], "out.gz")["text"]).toBe("0NRWCBGLST\n1LST\n")
+    ]
+  ),
+
+  test("writes an empty file for no patterns", () =>
+    val result = merged([[]], "out.gz")
+    return [
+      expect(result["patterns"]).toBe(0),
+      expect(paths(result)).toBe([])
+    ]
+  ),
+
+  test("refuses to write brotli", () =>
+    [expect(merged([["NRWLST"]], "out.br")["patterns"]).toBe(-1)]
+  )
+]))
