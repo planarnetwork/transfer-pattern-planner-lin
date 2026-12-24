@@ -12,7 +12,7 @@
 
 import { length, sortBy, reverse } from "std/array"
 import { for, filter, map, findMap, repeat } from "std/iter"
-import { fromEntries } from "std/object"
+import { error, fromEntries } from "std/object"
 import { join, endsWith } from "std/string"
 import { join as joinPath, basename } from "std/path"
 import { writeFileBytes, rm, ls, mkdir } from "std/fs"
@@ -85,10 +85,9 @@ val removeWithdrawn = (files: StationPatternFiles, directory: String, stations: 
 
 val prepare = (files: StationPatternFiles, directory: String): Null | Error =>
   if compressionFor(files["extension"]) != "gzip" then
-    return {
-      "type": "error",
-      "message": "Transfer patterns can only be written as gzip, so station files have to end .gz"
-    }
+    return error(
+      "Transfer patterns can only be written as gzip, so station files have to end .gz"
+    )
 
   return mkdir(directory, { "parents": true })
 

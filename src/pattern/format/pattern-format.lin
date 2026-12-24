@@ -2,6 +2,7 @@
 // alone. A brotli file is still recognised, so that it can be refused by name.
 
 import { length } from "std/array"
+import { error } from "std/object"
 import { endsWith, lengthBytes, byteAt, join } from "std/string"
 import { filter, map, take, find, range, reduce } from "std/iter"
 import { StopID } from "../../gtfs/stop-table"
@@ -27,10 +28,9 @@ export val checkCodeWidths = (stopIds: StopID[]): Null | Error =>
     .take(5)
     .map(stop => "\"${stop}\"")
     .join(", ")
-  return {
-    "type": "error",
-    "message": "Transfer patterns are written with ${CODE_WIDTH} character station codes, but ${wrong.length()} of ${stopIds.length()} are a different length, starting with ${first}"
-  }
+  return error(
+    "Transfer patterns are written with ${CODE_WIDTH} character station codes, but ${wrong.length()} of ${stopIds.length()} are a different length, starting with ${first}"
+  )
 
 export type PatternCompression = "brotli" | "gzip"
 

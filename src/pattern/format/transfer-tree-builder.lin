@@ -8,6 +8,7 @@
 
 import { push, length } from "std/array"
 import { for, range, reduce } from "std/iter"
+import { error } from "std/object"
 import { byteAt, lengthBytes, substringBytes } from "std/string"
 import { StopIdx, StopTable, intern } from "../../gtfs/stop-table"
 import { CODE_WIDTH, sharedStops } from "./pattern-format"
@@ -44,7 +45,7 @@ export val createTransferTreeBuilder = (stops: StopTable): TransferTreeBuilder =
   }
 
 val fail = (builder: TransferTreeBuilder, message: String): Null =>
-  builder["failure"] = { "type": "error", "message": message }
+  builder["failure"] = error(message)
 
 // Keyed by characters rather than string, so a national file cuts out its station codes once each
 val idOf = (builder: TransferTreeBuilder, line: String, at: Int32): StopIdx =>

@@ -9,6 +9,7 @@ import { slice } from "std/array"
 import { repeat, take } from "std/iter"
 import { readStream, chunks, collect, lines as splitLines } from "std/stream"
 import { gunzip } from "std/compress"
+import { error } from "std/object"
 import { StopTable } from "../../gtfs/stop-table"
 import { PatternEncoding, encodingOf } from "./pattern-format"
 import { createTransferTreeBuilder, read } from "./transfer-tree-builder"
@@ -67,10 +68,9 @@ export val lines = (loader: PatternLoader, source: PatternSource, options: LoadP
   else if encoding == "gzip" then
     bytesOf(source).gunzip().splitLines()
   else
-    {
-      "type": "error",
-      "message": "Transfer patterns are brotli compressed, which Lin cannot decompress. Write them as gzip, to a file ending .gz"
-    }
+    error(
+      "Transfer patterns are brotli compressed, which Lin cannot decompress. Write them as gzip, to a file ending .gz"
+    )
 
 export val load = (loader: PatternLoader, source: PatternSource, options: LoadPatternOptions = {}): TransferTreeRepository | Error =>
   val found = loader.lines(source, options)

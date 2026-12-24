@@ -14,6 +14,7 @@
 
 import { push, length, slice, unique } from "std/array"
 import { filter, find, findMap } from "std/iter"
+import { error } from "std/object"
 import { StopIdx, StopTable, nameOf } from "../../gtfs/stop-table"
 import { PatternLoader, createPatternLoader, load } from "../format/pattern-loader"
 import { PatternProvider } from "../format/pattern-provider"
@@ -87,10 +88,9 @@ export val prepare = (repository: LazyTransferTreeRepository, origins: StopIdx[]
 export val getPatterns = (repository: LazyTransferTreeRepository, origin: StopIdx, destination: StopIdx): StopIdx[][] | Error =>
   val held = repository["stations"].find(station => station["stop"] == origin)
   if held == null then
-    return {
-      "type": "error",
-      "message": "The patterns for ${repository["stops"].nameOf(origin)} have not been read. This repository reads a station when it is asked to, so prepare must be given every origin before a query runs."
-    }
+    return error(
+      "The patterns for ${repository["stops"].nameOf(origin)} have not been read. This repository reads a station when it is asked to, so prepare must be given every origin before a query runs."
+    )
 
   val patterns = held["patterns"]
   return if patterns == null then [] else patterns.getPatterns(origin, destination)

@@ -12,6 +12,7 @@
 // streams, so none of them is held whole.
 
 import { length } from "std/array"
+import { error } from "std/object"
 import { for, map, findMap } from "std/iter"
 import { join, substringBytes } from "std/string"
 import { join as joinPath } from "std/path"
@@ -73,10 +74,7 @@ val writeBuckets = (buckets: LineBuckets, names: String[], plain: String): Int32
 // named `.gz`.
 export val merge = (merger: TransferPatternMerge, inputs: String[], output: String): MergedPatterns | Error =>
   if compressionFor(output) != "gzip" then
-    return {
-      "type": "error",
-      "message": "Transfer patterns can only be written as gzip, so ${output} has to end .gz"
-    }
+    return error("Transfer patterns can only be written as gzip, so ${output} has to end .gz")
 
   val buckets = createLineBuckets(bucket => merger.bucketFile(bucket))
   val names = buckets.dealOut(inputs)
