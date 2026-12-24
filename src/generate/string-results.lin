@@ -1,0 +1,190 @@
+// Store the kConnection results as an index where the key is the journey origin and destination and
+// the value is a tree of change points.
+//
+// A day of scans from one station finds the same patterns over and over: on a national feed some
+// two million paths turn into a few thousand of them. Naming a path costs more than discovering it
+// has been seen before, so the change points are collected into a tree and only turned into
+// strings by `lines`, once each.
+//
+// The scan's connections are indexed by round and then by stop, the other way round from the
+// original, and they are walked stop by stop all the same so that the lines come out in its order.
+
+import { push, length } from "std/array"
+import { for, range, while } from "std/iter"
+import { keys } from "std/object"
+import { join } from "std/string"
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Network } from "../../lin_modules/raptor-lin/src/network/network"
+import { StopIdx } from "../../lin_modules/raptor-lin/src/network/timetable"
+import { Connection, ConnectionIndex, originIndexOf } from "../../lin_modules/raptor-lin/src/raptor/connection"
+
+// A change point of a pattern and the change points that may follow it. `end` marks a pattern that
+// stops here, which a longer one may also run through.
+type PatternNode = { "children": { String: PatternNode }, "end": Boolean }
+
+export type StringResults = {
+  // Origin stop, then destination stop, then the change points between them
+  "journeys": { String: { String: PatternNode } },
+  // Reused by every path, since a path is filed as soon as it has been walked
+  "changePoints": StopID[]
+}
+
+export val createStringResults = (): StringResults =>
+  { "journeys": {}, "changePoints": [] }
+
+val newNode = (): PatternNode =>
+  { "children": {}, "end": false }
+
+val descend = (node: PatternNode, stop: StopID): PatternNode =>
+  val child = node["children"][stop]
+  if child != null then
+    return child
+
+  val added = newNode()
+  node["children"][stop] = added
+  return added
+
+val patternsBetween = (results: StringResults, from: StopID, to: StopID): PatternNode =>
+  val destinations = results["journeys"][from]
+  if destinations == null then
+    val pattern = newNode()
+    results["journeys"][from] = { "${to}": pattern }
+    return pattern
+
+  val pattern = destinations[to]
+  if pattern != null then
+    return pattern
+
+  val added = newNode()
+  destinations[to] = added
+  return added
+
+// File a path under the pair of stops it runs between.
+//
+// changePoints holds the stops it was boarded at, last first, so the stop it departed from is at
+// the end. The pair is ordered by stop id, as the key is, and the tree is descended in the order
+// that key will name the change points in, so nothing has to be reversed later.
+export val file = (results: StringResults, changePoints: StopID[], count: Int32, arrival: StopID): Null =>
+  val departure = changePoints[count - 1]
+  val forwards = departure <= arrival
+
+  var node = results.patternsBetween(if forwards then departure else arrival, if forwards then arrival else departure)
+
+  range(0, count - 1).for(i =>
+    node = descend(node, changePoints[if forwards then count - 2 - i else i])
+  )
+
+  node["end"] = true
+
+// When the connection departs the stop it was boarded at.
+//
+// Read from the timetable rather than the feed's stop times, which hold the same departure but
+// only after the calls have been counted past the passing points. Taking it from the timetable is
+// what lets a pattern be built without the feed.
+val departureOf = (network: Network, connection: Connection): Time =>
+  val routes = network["timetable"]["routes"]
+  val route = connection["route"]
+  val stopsInRoute = routes["stopOffsets"][route + 1] - routes["stopOffsets"][route]
+  val trip = connection["trip"] - routes["tripOffsets"][route]
+
+  return routes["departures"][routes["stopTimesBase"][route] + trip * stopsInRoute + connection["from"]]
+
+// Walk back through the connections to the stop the journey started at, file the stops it was
+// boarded at on the way, and return the time it left the first of them.
+//
+// Null where the connections lead nowhere, which is the only case the day's next departure should
+// not be taken from.
+val record = (results: StringResults, kConnections: ConnectionIndex, k: Int32, finalDestination: StopIdx, network: Network): Time | Null =>
+  val changePoints = results["changePoints"]
+
+  var departureTime: Time = 2147483647
+  var destination = finalDestination
+  var count = 0
+  var i = k
+
+  while(() =>
+    if i <= 0 then
+      return false
+
+    val connection = kConnections[i][destination]
+    var origin: StopIdx = 0
+
+    match connection
+      is Null => return false
+      is Int32 =>
+        val transfer = network["transfers"][connection]
+        origin = network["stopIndex"][transfer["origin"]] ?? 0
+        // the interchange the scan added on arriving here, which the network holds already
+        // resolved to a station and defaulted
+        departureTime = departureTime - transfer["duration"] - network["timetable"]["interchange"][destination]
+      else =>
+        origin = originIndexOf(network, connection)
+        departureTime = departureOf(network, connection)
+
+    val name = network["stopIds"][origin]
+    if count < changePoints.length() then
+      changePoints[count] = name
+    else
+      changePoints.push(name)
+
+    count = count + 1
+    destination = origin
+    i = i - 1
+    return true
+  )
+
+  if count == 0 then
+    return null
+
+  results.file(changePoints, count, network["stopIds"][finalDestination])
+
+  return departureTime
+
+// Extract the path from each kConnection result and store it in an index. Returns the time the
+// next scan of the day should start from.
+export val add = (results: StringResults, kConnections: ConnectionIndex, network: Network): Time =>
+  var nextDepartureTime: Time = 2147483647
+  val rounds = kConnections.length()
+
+  range(0, network["stopIds"].length()).for(stop =>
+    range(1, rounds).for(k =>
+      if kConnections[k][stop] != null then
+        val departureTime = results.record(kConnections, k, stop, network)
+
+        if departureTime != null && departureTime + 1 < nextDepartureTime then
+          nextDepartureTime = departureTime + 1
+    )
+  )
+
+  return nextDepartureTime
+
+// Write every pattern at or below this node
+val writeNode = (node: PatternNode, origin: StopID, destination: StopID, changePoints: String, into: String[]): Null =>
+  if node["end"] then
+    into.push("${origin}${changePoints}${destination}")
+
+  keys(node["children"]).for(stop =>
+    val child = node["children"][stop]
+    if child != null then
+      writeNode(child, origin, destination, "${changePoints}${stop}", into)
+  )
+
+// The lines these patterns are written as, one per pattern: the stations it calls at, three
+// characters each, with nothing between them.
+//
+// The two ends are written in the order they are keyed in, which is alphabetical rather than the
+// order anyone travelled: a pattern covers both directions, so it is one line either way.
+export val lines = (results: StringResults): String[] =>
+  val written: String[] = []
+
+  keys(results["journeys"]).for(origin =>
+    val destinations = results["journeys"][origin]
+    if destinations != null then
+      keys(destinations).for(destination =>
+        val pattern = destinations[destination]
+        if pattern != null then
+          writeNode(pattern, origin, destination, "", written)
+      )
+  )
+
+  return written

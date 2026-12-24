@@ -1,0 +1,100 @@
+// Generates the patterns of the stations in queries.lin with the port, on worker threads that share
+// a frozen timetable as `transfer-patterns` does.
+//
+//   LIN_LINKER=system lin build generate.lin -o generate
+//   ./generate <gtfs.zip> 2027-01-12 raptor|csa <workers> <out.gz>
+
+import { map, find, range } from "std/iter"
+import { join as joinPath } from "std/path"
+import { print, printErr, args, exit } from "std/io"
+import { shared, frozen, parallel } from "std/async"
+import { tempDir, rm } from "std/fs"
+import { now, elapsed } from "std/time"
+import { Date, parseIsoDate } from "std/datetime"
+import { parseInt32 } from "std/number"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
+import { loadGtfs } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { runningOn } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
+import { PatternQuery } from "../../src/generate/pattern-query"
+import { createStringResults } from "../../src/generate/string-results"
+import { createTransferPatternQuery, toPatternQuery } from "../../src/generate/transfer-pattern-query"
+import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../../src/generate/connection-scan-pattern-query"
+import { createTransferPatternMerge, merge } from "../../src/generate/transfer-pattern-merge"
+import { runWorker } from "../../src/cli/transfer-pattern-worker"
+import { stations } from "./queries"
+
+val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, date: Date, workers: Int32, output: String): Null | Error =>
+  val workDir = tempDir()
+  if workDir is Error then
+    return workDir
+
+  var started = now()
+  val next = shared([0])
+  val stops = stations()
+  val parts = range(0, workers).map(id => joinPath([workDir, "worker-${id}.gz"]))
+  val results = parallel(
+    parts.map(part => () => runWorker(createQuery(timetable), stops, next, date, part))
+  )
+  val failure = results.find(result => result is Error)
+  if failure is Error then
+    return failure
+
+  printErr("plan: ${elapsed(started)}ms")
+  started = now()
+
+  val merged = createTransferPatternMerge(workDir).merge(parts, output)
+  rm(workDir, { "recursive": true })
+  if merged is Error then
+    return merged
+
+  printErr("merge: ${elapsed(started)}ms, ${merged["patterns"]} patterns")
+
+val run = (feedPath: String, dateString: String, algorithm: String, workers: Int32, output: String): Null | Error =>
+  val date = parseIsoDate(dateString)
+  if date is Error then
+    return date
+
+  val started = now()
+
+  if algorithm == "csa" then
+    val gtfs = loadGtfs(feedPath)
+    if gtfs is Error then
+      return gtfs
+
+    val dateNumber = getDateNumber(date)
+    gtfs["calendar"].runningOn(dateNumber, getDayOfWeek(dateNumber))
+    printErr("load: ${elapsed(started)}ms")
+
+    return generate(
+      frozen(gtfs),
+      timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
+      date,
+      workers,
+      output
+    )
+
+  val feed = loadGTFS(feedPath)
+  if feed is Error then
+    return feed
+
+  val network = createNetwork(feed, date)
+  if network is Error then
+    return network
+
+  printErr("load: ${elapsed(started)}ms")
+
+  return generate(
+    frozen(network),
+    timetable => createTransferPatternQuery(timetable, () => createStringResults()).toPatternQuery(),
+    date,
+    workers,
+    output
+  )
+
+val arguments = args()
+val result = run(arguments[0], arguments[1], arguments[2], parseInt32(arguments[3]), arguments[4])
+if result is Error then
+  printErr(result["message"])
+  exit(1)

@@ -1,0 +1,29 @@
+// Reads the feed and the patterns from the paths the environment names.
+//
+// The two are read one after the other, since both add to one table of stations.
+
+import { getEnv } from "std/env"
+import { print } from "std/io"
+import { now, elapsed } from "std/time"
+import { loadGtfs } from "./gtfs/gtfs-loader"
+import { createStopTable } from "./gtfs/stop-table"
+import { createPatternLoader, load } from "./pattern/format/pattern-loader"
+import { toTransferPatternRepository } from "./pattern/repository/transfer-tree-repository"
+import { DepartAfterQuery, createDepartAfterQuery } from "./query/depart-after-query"
+
+export val getQuery = (): DepartAfterQuery | Error =>
+  val started = now()
+
+  // one table of stations for the two of them, added to by whichever reaches a station first
+  val stops = createStopTable()
+  val gtfs = loadGtfs(getEnv("GTFS") ?? "gtfs.zip", stops)
+  if gtfs is Error then
+    return gtfs
+
+  val patterns = createPatternLoader(stops).load(getEnv("TRANSFER_PATTERNS") ?? "transfer-patterns.gz")
+  if patterns is Error then
+    return patterns
+
+  print("initial load: ${elapsed(started)}ms")
+
+  return createDepartAfterQuery(gtfs, patterns.toTransferPatternRepository())

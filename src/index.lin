@@ -1,0 +1,92 @@
+// Everything a caller needs under one import.
+//
+// The loader's names are the ones transfer-pattern-planner re-exports, listed one by one: widening
+// what a journey planner exports should be a decision rather than a side effect of where the code
+// moved to. Anyone wanting the rest can depend on gtfs-lin directly.
+//
+// Overloaded names, and names two modules share, cannot be re-exported: `loadGtfs`, the builder's
+// `read`, `getPatterns`, `toTransferPatternRepository`, `getJourneys` and `plan` are imported from
+// the modules that declare them. A function called through this module is an indirect call, and
+// types are far quicker to check where they are declared, so code that cares about either imports
+// the declaring module too.
+
+import { DateNumber as DateNumber0, DayOfWeek as DayOfWeek0, Duration as Duration0, Stop as Stop0, StopTime as StopTime0, Time as Time0, Trip as Trip0, TripID as TripID0 } from "../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed as GTFSFeed0 } from "../lin_modules/gtfs-lin/src/gtfs-loader"
+import { StopID as StopID0, StopIdx as StopIdx0, StopTable as StopTable0, UNKNOWN_STOP as UNKNOWN_STOP0, createStopTable as createStopTable0, intern as intern0, indexOfStop as indexOfStop0, nameOf as nameOf0 } from "./gtfs/stop-table"
+import { GtfsData as GtfsData0, TripCalls as TripCalls0, toGtfsData as toGtfsData0 } from "./gtfs/gtfs-loader"
+import { AnyLeg as AnyLeg0, Journey as Journey0, Leg as Leg0, TimetableLeg as TimetableLeg0, Transfer as Transfer0, isTransfer as isTransfer0 } from "./journey/journey"
+import { getJourney as getJourney0 } from "./journey/journey-factory"
+import { createTransferTreeBuilder as createTransferTreeBuilder0 } from "./pattern/format/transfer-tree-builder"
+import { createFrontCoder as createFrontCoder0, code as code0 } from "./pattern/format/front-coder"
+import { createPatternLoader as createPatternLoader0, load as load0 } from "./pattern/format/pattern-loader"
+import { PatternProvider as PatternProvider0 } from "./pattern/format/pattern-provider"
+import { readPath as readPath0, readPaths as readPaths0 } from "./pattern/format/pattern-reader"
+import { CODE_WIDTH as CODE_WIDTH0, checkCodeWidths as checkCodeWidths0 } from "./pattern/format/pattern-format"
+import { TransferTreeRepository as TransferTreeRepository0 } from "./pattern/repository/transfer-tree-repository"
+import { createLazyTransferTreeRepository as createLazyTransferTreeRepository0 } from "./pattern/repository/lazy-transfer-tree-repository"
+import { createTimetableLegRepository as createTimetableLegRepository0 } from "./pattern/repository/timetable-leg-repository"
+import { TransferPatternRepository as TransferPatternRepository0 } from "./pattern/repository/transfer-pattern-repository"
+import { createTransferRepository as createTransferRepository0 } from "./pattern/repository/transfer-repository"
+import { createTransferPattern as createTransferPattern0 } from "./pattern/transfer-pattern"
+import { createTransferPatternFactory as createTransferPatternFactory0 } from "./pattern/transfer-pattern-factory"
+import { createTransferPatternNode as createTransferPatternNode0 } from "./pattern/transfer-pattern-node"
+import { createTransferPatternPlanner as createTransferPatternPlanner0 } from "./pattern/transfer-pattern-planner"
+import { createDepartAfterQuery as createDepartAfterQuery0 } from "./query/depart-after-query"
+import { JourneyFilter as JourneyFilter0 } from "./query/journey-filter"
+import { createMultipleCriteriaFilter as createMultipleCriteriaFilter0 } from "./query/multiple-criteria-filter"
+
+export type DateNumber = DateNumber0
+export type DayOfWeek = DayOfWeek0
+export type Duration = Duration0
+export type Stop = Stop0
+export type StopTime = StopTime0
+export type Time = Time0
+export type Trip = Trip0
+export type TripID = TripID0
+export type GTFSFeed = GTFSFeed0
+
+export type StopID = StopID0
+export type StopIdx = StopIdx0
+export type StopTable = StopTable0
+export val UNKNOWN_STOP = UNKNOWN_STOP0
+export val createStopTable = createStopTable0
+export val intern = intern0
+export val indexOfStop = indexOfStop0
+export val nameOf = nameOf0
+
+export type GtfsData = GtfsData0
+export type TripCalls = TripCalls0
+export val toGtfsData = toGtfsData0
+
+export type AnyLeg = AnyLeg0
+export type Journey = Journey0
+export type Leg = Leg0
+export type TimetableLeg = TimetableLeg0
+export type Transfer = Transfer0
+export val isTransfer = isTransfer0
+export val getJourney = getJourney0
+
+export val createTransferTreeBuilder = createTransferTreeBuilder0
+export val createFrontCoder = createFrontCoder0
+export val code = code0
+export val createPatternLoader = createPatternLoader0
+export val load = load0
+export type PatternProvider = PatternProvider0
+export val readPath = readPath0
+export val readPaths = readPaths0
+export val CODE_WIDTH = CODE_WIDTH0
+export val checkCodeWidths = checkCodeWidths0
+
+export type TransferTreeRepository = TransferTreeRepository0
+export val createLazyTransferTreeRepository = createLazyTransferTreeRepository0
+export val createTimetableLegRepository = createTimetableLegRepository0
+export type TransferPatternRepository = TransferPatternRepository0
+export val createTransferRepository = createTransferRepository0
+export val createTransferPattern = createTransferPattern0
+export val createTransferPatternFactory = createTransferPatternFactory0
+export val createTransferPatternNode = createTransferPatternNode0
+export val createTransferPatternPlanner = createTransferPatternPlanner0
+
+export val createDepartAfterQuery = createDepartAfterQuery0
+export type JourneyFilter = JourneyFilter0
+export val createMultipleCriteriaFilter = createMultipleCriteriaFilter0

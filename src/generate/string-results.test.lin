@@ -1,0 +1,60 @@
+// Station codes are three characters wide, as they are in a file, so a line can be read as the
+// stations it names rather than guessed at.
+
+import { expect, toBe, test, suite, run } from "std/test"
+import { push, length, sortBy, reverse } from "std/array"
+import { for, map, filter, range } from "std/iter"
+import { startsWith, endsWith } from "std/string"
+import { createStringResults, file, lines, StringResults } from "./string-results"
+
+// File a path as `add` does once it has walked one: the stops it was boarded at, last first
+val mergePath = (results: StringResults, path: String[]): Null =>
+  val boarded = path.reverse()
+  val changePoints = range(1, boarded.length()).map(i => boarded[i])
+  results.file(changePoints, changePoints.length(), boarded[0])
+
+val written = (paths: String[][]): String[] =>
+  val results = createStringResults()
+  paths.for(path => results.mergePath(path))
+  return results.lines().sortBy(line => line)
+
+val every = [["AAA", "BBB"], ["AAA", "BBB", "CCC"], ["AAA", "BBB", "CCC", "DDD"]]
+
+run(suite("StringResults", [
+  test("writes a line for every pattern filed", () =>
+    [expect(written(every)).toBe(["AAABBB", "AAABBBCCC", "AAABBBCCCDDD"])]
+  ),
+
+  test("writes a pattern found twice only once", () =>
+    [
+      expect(written([...every, ["AAA", "BBB", "CCC"]])).toBe(["AAABBB", "AAABBBCCC", "AAABBBCCCDDD"])
+    ]
+  ),
+
+  // travelled from CCC, so every line still begins with the earlier of its two ends
+  test("writes the two ends of a pattern in order, whichever way it was travelled", () =>
+    [
+      expect(written([["CCC", "BBB"], ["CCC", "BBB", "AAA"]])).toBe(["AAABBBCCC", "BBBCCC"])
+    ]
+  ),
+
+  // changing at BBB and changing at BBB then CCC are both ways of getting from AAA to DDD
+  test("keeps a pattern that another pattern runs through", () =>
+    [
+      expect(written([["AAA", "BBB", "DDD"], ["AAA", "BBB", "CCC", "DDD"]])).toBe(["AAABBBCCCDDD", "AAABBBDDD"])
+    ]
+  ),
+
+  test("writes two ways round the same pair as two patterns", () =>
+    [
+      expect(written([["AAA", "BBB", "CCC", "DDD"], ["AAA", "CCC", "BBB", "DDD"]])).toBe([
+        "AAABBBCCCDDD",
+        "AAACCCBBBDDD"
+      ])
+    ]
+  ),
+
+  test("finds nothing in a scan that reached nowhere", () => [
+    expect(written([])).toBe([])
+  ])
+]))

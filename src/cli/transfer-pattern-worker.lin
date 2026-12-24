@@ -1,0 +1,60 @@
+// Worker that finds transfer patterns for a station at a time.
+//
+// The workers are threads that read one frozen timetable, so each is given a query over it rather
+// than a feed to build one from. They take the stations from a counter they share, so a thread
+// that draws quick stations plans more of them.
+//
+// Its patterns go straight to a file of its own, which the run merges once every station is done.
+// Folding them into a tree needs all of them in order, so a worker cannot do that part alone.
+
+import { length } from "std/array"
+import { while } from "std/iter"
+import { withLock } from "std/async"
+import { print } from "std/io"
+import { Date } from "std/datetime"
+import { StopID } from "../gtfs/stop-table"
+import { PatternQuery } from "../generate/pattern-query"
+import { createTransferPatternFile, store, close } from "../generate/transfer-pattern-file"
+
+// How many stations pass between reports of progress
+val REPORT_EVERY = 100
+
+// The number of the next station nobody has taken, in a cell the workers share
+val take = (next: Shared<Int32[]>): Int32 =>
+  next.withLock(cell =>
+    val taken = cell[0]
+    cell[0] = taken + 1
+    return taken
+  )
+
+// Plan stations until none are left, writing their patterns to the output file
+export val runWorker = (query: PatternQuery, stops: StopID[], next: Shared<Int32[]>, date: Date, output: String): Null | Error =>
+  val patterns = createTransferPatternFile(output)
+  if patterns is Error then
+    return patterns
+
+  var failure: Error | Null = null
+
+  while(() =>
+    val i = take(next)
+    if i >= stops.length() then
+      return false
+
+    val lines = query["plan"](stops[i], date)
+    if lines is Error then
+      failure = lines
+      return false
+
+    val stored = patterns.store(lines)
+    if stored is Error then
+      failure = stored
+      return false
+
+    if (i + 1) % REPORT_EVERY == 0 then
+      print("  [${i + 1} of ${stops.length()}]")
+
+    return true
+  )
+
+  val closed = patterns.close()
+  return failure ?? closed

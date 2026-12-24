@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "files": ["src"],
   "dependencies": {
-    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.2.0", "sha256": "1a4b88f183f09fe3b2af55fc59450bf79c9405817fb9dbf0533349d6fd9ee80b" }
+    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.2.0", "sha256": "1a4b88f183f09fe3b2af55fc59450bf79c9405817fb9dbf0533349d6fd9ee80b" },
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.1.0", "sha256": "0" },
+    "connection-scan-algorithm-lin": { "repo": "planarnetwork/connection-scan-algorithm-lin", "version": "0.1.0", "sha256": "0" }
   }
 }

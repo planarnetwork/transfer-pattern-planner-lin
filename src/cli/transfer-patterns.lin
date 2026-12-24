@@ -1,0 +1,190 @@
+// Generate the transfer patterns of every station in a feed:
+//
+//     lin build src/cli/transfer-patterns.lin -o transfer-patterns
+//     ./transfer-patterns gtfs.zip 2026-12-17 [transfer-patterns.gz] [--algorithm=csa]
+//
+// The timetable is built once and frozen, and every worker thread reads it. WORKERS sets how many
+// there are.
+
+import { push, length } from "std/array"
+import { for, map, filter, find, range } from "std/iter"
+import { startsWith, split } from "std/string"
+import { join as joinPath } from "std/path"
+import { args, exit, print, printErr } from "std/io"
+import { getEnv } from "std/env"
+import { cpuCount } from "std/process"
+import { shared, frozen, parallel } from "std/async"
+import { tempDir, rm } from "std/fs"
+import { now, elapsed } from "std/time"
+import { Date, parseIsoDate } from "std/datetime"
+import { parseInt32 } from "std/number"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { toBytes } from "../../lin_modules/gtfs-lin/src/source"
+import { readZip, ZipEntry, EntrySink } from "../../lin_modules/gtfs-lin/src/zip-reader"
+import { newFieldParser, write, end } from "../../lin_modules/gtfs-lin/src/csv-parser"
+import { entityTypeOf } from "../../lin_modules/gtfs-lin/src/entity-type"
+import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
+import { loadGtfs } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { runningOn } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
+import { StopID } from "../gtfs/stop-table"
+import { checkCodeWidths } from "../pattern/format/pattern-format"
+import { PatternQuery } from "../generate/pattern-query"
+import { createStringResults } from "../generate/string-results"
+import { createTransferPatternQuery, toPatternQuery } from "../generate/transfer-pattern-query"
+import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../generate/connection-scan-pattern-query"
+import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-merge"
+import { runWorker } from "./transfer-pattern-worker"
+
+val USAGE = "Please specify a GTFS file and date, and optionally where to write the patterns, which has to end .gz. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
+
+// Reads stops.txt on its own rather than loading the whole feed, since the stop ids are all this
+// needs and the rest of a feed is expensive to build. stop_timezone is read directly because the
+// loader does not keep it.
+val getStops = (filename: String): StopID[] | Error =>
+  val zip = toBytes(filename)
+  if zip is Error then
+    return zip
+
+  val stops: StopID[] = []
+  var failure: Error | Null = null
+
+  val read = readZip(zip, (entry: ZipEntry): EntrySink | Null =>
+    if entityTypeOf(entry["name"]) != "stop" then
+      return null
+
+    // only the stations, and named the way the algorithm names them. A feed that identifies
+    // platforms individually gives them the same timezone, so they are excluded by having a
+    // parent rather than by their timezone
+    val parser = newFieldParser(["stop_id", "stop_code", "stop_timezone", "parent_station"], row =>
+      if row[2] == "Europe/London" && row[3] == "" then
+        stops.push(if row[1] == "" then row[0] else row[1])
+    )
+
+    return (text: String, final: Boolean): Null =>
+      val written = parser.write(text)
+      if written is Error then
+        failure = written
+
+      if final then
+        val ended = parser.end()
+        if ended is Error then
+          failure = ended
+  )
+
+  if read is Error then
+    return read
+
+  return failure ?? stops
+
+// Plan every stop on as many threads, each writing a file, and merge the files
+val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, stops: StopID[], date: Date, output: String): Null | Error =>
+  val asked = getEnv("WORKERS")
+  val wanted = if asked == null then cpuCount() - 2 else parseInt32(asked)
+  val available = if wanted < stops.length() then wanted else stops.length()
+  val workers = if available < 1 then 1 else available
+
+  print("Planning ${stops.length()} stops on ${workers} workers")
+
+  val workDir = tempDir()
+  if workDir is Error then
+    return workDir
+
+  val started = now()
+  val next = shared([0])
+  val parts = range(0, workers).map(id => joinPath([workDir, "worker-${id}.gz"]))
+  val results = parallel(
+    parts.map(part => () => runWorker(createQuery(timetable), stops, next, date, part))
+  )
+  val failure = results.find(result => result is Error)
+  if failure is Error then
+    return failure
+
+  print("Planned in ${elapsed(started)}ms")
+  print("Merging into ${output}")
+
+  val merged = createTransferPatternMerge(workDir).merge(parts, output)
+  rm(workDir, { "recursive": true })
+  if merged is Error then
+    return merged
+
+  print("${merged["patterns"]} patterns, ${merged["bytes"]} bytes")
+
+// Build the timetable once and give it to every worker
+val generateWithRaptor = (filename: String, date: Date, stops: StopID[], output: String): Null | Error =>
+  val feed = loadGTFS(filename)
+  if feed is Error then
+    return feed
+
+  val network = createNetwork(feed, date)
+  if network is Error then
+    return network
+
+  // every station is written as a fixed width code, so one of another width would run into the
+  // station after it and the whole line would come back wrong
+  val widths = checkCodeWidths(network["stopIds"])
+  if widths is Error then
+    return widths
+
+  return generate(
+    frozen(network),
+    timetable => createTransferPatternQuery(timetable, () => createStringResults()).toPatternQuery(),
+    stops,
+    date,
+    output
+  )
+
+val generateWithConnectionScan = (filename: String, date: Date, stops: StopID[], output: String): Null | Error =>
+  val gtfs = loadGtfs(filename)
+  if gtfs is Error then
+    return gtfs
+
+  val widths = checkCodeWidths(gtfs["stopTable"]["codes"])
+  if widths is Error then
+    return widths
+
+  // the calendar keeps the trips running on the date it was last asked about, so it is asked now
+  // and the workers only read it
+  val dateNumber = getDateNumber(date)
+  gtfs["calendar"].runningOn(dateNumber, getDayOfWeek(dateNumber))
+
+  return generate(
+    frozen(gtfs),
+    timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
+    stops,
+    date,
+    output
+  )
+
+val generateFrom = (filename: String, dateString: String, output: String, algorithm: String): Null | Error =>
+  val date = parseIsoDate(dateString)
+  if date is Error then
+    return date
+
+  val stops = getStops(filename)
+  if stops is Error then
+    return stops
+
+  print("Loading ${filename}")
+
+  return if algorithm == "csa" then
+    generateWithConnectionScan(filename, date, stops, output)
+  else
+    generateWithRaptor(filename, date, stops, output)
+
+val arguments = args()
+val positionals = arguments.filter(arg => !arg.startsWith("--"))
+val option = arguments.find(arg => arg.startsWith("--algorithm="))
+val algorithm = if option == null then "raptor" else option.split("=")[1]
+
+if algorithm != "raptor" && algorithm != "csa" then
+  print("Unknown algorithm ${algorithm}, which should be raptor or csa.")
+  exit(1)
+else if positionals.length() < 2 then
+  print(USAGE)
+else
+  val output = if positionals.length() > 2 then positionals[2] else "transfer-patterns.gz"
+  val result = generateFrom(positionals[0], positionals[1], output, algorithm)
+  if result is Error then
+    printErr(result["message"])
+    exit(1)

@@ -1,0 +1,67 @@
+// Fixtures for the generator, which works from a feed rather than from the indexes the planner
+// reads. They are kept apart from `test/unit/util` because both name a `st` and the two mean
+// different things: this one takes the calls a trip makes, that one a call at a time.
+
+import { lengthBytes } from "std/string"
+import { Interchange, NO_END_TIME, StopID, StopTime, Time, Transfer, TransfersByOrigin, Trip } from "../../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { ServiceCalendar, newService } from "../../../lin_modules/gtfs-lin/src/service"
+
+val everyDay: ServiceCalendar = newService(
+  20180101,
+  20991231,
+  [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  {}
+)
+
+// A feed of the given trips, with a calendar wide enough for every date the specs plan for
+export val feed = (trips: Trip[], transfers: TransfersByOrigin = {}, interchange: Interchange = {}): GTFSFeed =>
+  {
+    "trips": trips,
+    "transfers": transfers,
+    "links": [],
+    "interchange": interchange,
+    "stops": {},
+    "routes": {},
+    "agencies": {},
+    "areas": {},
+    "shapes": {},
+    "feedInfo": { "startDate": 20180101, "endDate": 20201231 }
+  }
+
+// A trip with the given calls that runs every day. The id only has to tell trips apart.
+export val t = (tripId: String, stopTimes: StopTime[]): Trip =>
+  {
+    "tripId": tripId,
+    "stopTimes": stopTimes,
+    "serviceId": "1",
+    "service": everyDay
+  }
+
+// A call at a stop. A null arrival is a pick up only, a null departure a set down only.
+export val st = (stop: StopID, arrivalTime: Time | Null, departureTime: Time | Null): StopTime =>
+  {
+    "stop": stop,
+    "arrivalTime": arrivalTime ?? departureTime ?? 0,
+    "departureTime": departureTime ?? arrivalTime ?? 0,
+    "dropOff": arrivalTime != null,
+    "pickUp": departureTime != null
+  }
+
+// A footpath, available all day
+export val tf = (origin: StopID, destination: StopID, duration: Time): Transfer =>
+  {
+    "origin": origin,
+    "destination": destination,
+    "duration": duration,
+    "startTime": 0,
+    "endTime": NO_END_TIME
+  }

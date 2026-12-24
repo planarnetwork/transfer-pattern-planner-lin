@@ -1,0 +1,53 @@
+// Uses the Raptor algorithm to perform full day range queries and collect the patterns they find.
+
+import { Date } from "std/datetime"
+import { while } from "std/iter"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { StopID } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Network, checkCovered } from "../../lin_modules/raptor-lin/src/network/network"
+import { RaptorAlgorithm, createRaptorAlgorithm, scan } from "../../lin_modules/raptor-lin/src/raptor/raptor-algorithm"
+import { StringResults, add, lines } from "./string-results"
+import { PatternQuery } from "./pattern-query"
+
+val ONE_DAY = 24 * 60 * 60
+
+export type TransferPatternQuery = { "network": Network, "resultFactory": () => StringResults, "raptor": RaptorAlgorithm }
+
+export val createTransferPatternQuery = (network: Network, resultFactory: () => StringResults): TransferPatternQuery =>
+  {
+    "network": network,
+    "resultFactory": resultFactory,
+    "raptor": createRaptorAlgorithm(network["timetable"])
+  }
+
+// Scan a whole day from the origin and return the lines its patterns are written as
+export val plan = (query: TransferPatternQuery, origin: StopID, dateObj: Date): String[] | Error =>
+  val date = getDateNumber(dateObj)
+  val results = query["resultFactory"]()
+
+  val covered = checkCovered(query["network"], date)
+  if covered is Error then
+    return covered
+
+  val stop = query["network"]["stopIndex"][origin]
+
+  // an origin the feed has no stop for is not reachable, which is how the scan treats it too
+  if stop == null then
+    return results.lines()
+
+  var time = 1
+
+  while(() =>
+    if time >= ONE_DAY then
+      return false
+
+    val scanned = query["raptor"].scan([[stop, time]], date)
+
+    time = results.add(scanned[0], query["network"])
+    return true
+  )
+
+  return results.lines()
+
+export val toPatternQuery = (query: TransferPatternQuery): PatternQuery =>
+  { "plan": (origin: StopID, date: Date) => query.plan(origin, date) }

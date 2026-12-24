@@ -1,0 +1,26 @@
+Comparison with transfer-pattern-planner
+========================================
+
+`generate.mjs` and `generate.lin` find the patterns of the same stations, those the queries start
+from, with the original and with the port, by either algorithm. The merged files are gzip, front
+coded and sorted, so two that hold the same patterns decompress to the same bytes.
+
+`journeys.mjs` and `journeys.lin` plan the queries of raptor's `test/performance.ts` from one pattern
+file, on three dates at four times, with and without the multiple criteria filter, and write every
+journey, leg, stop and time in one form.
+
+`node_modules` is one holding `transfer-pattern-planner@3.3.0`.
+
+```
+export LIN_LINKER=system
+lin build generate.lin -o generate
+lin build journeys.lin -o journeys
+
+node generate.mjs node_modules gtfs.zip 2027-01-12 raptor 8 original.gz
+./generate gtfs.zip 2027-01-12 raptor 8 port.gz
+cmp <(gunzip -c original.gz) <(gunzip -c port.gz)
+
+node journeys.mjs node_modules gtfs.zip original.gz > original.txt
+./journeys gtfs.zip original.gz > port.txt
+cmp original.txt port.txt
+```

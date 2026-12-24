@@ -1,0 +1,80 @@
+// Uses the connection scan algorithm to perform full day range queries and collect the patterns they
+// find.
+
+import { Date } from "std/datetime"
+import { for, range, while } from "std/iter"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { ConnectionIndex, OriginDepartureTimes } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/connection-scan-algorithm"
+import { ScanResults, getConnectionIndex, getLegsAfterWalking, getOrigins, isBetter, isReachable, isReachedByTransfer, isTransferBetter, setConnection, setTransfer } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/scan-results"
+import { ScanResultsFactory, create, scanResultsFactory } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/scan-results-factory"
+import { firstArrivingAt } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/connections"
+import { GtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { StopIdx, UNKNOWN_STOP, indexOf } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/stop-table"
+import { runningOn } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
+import { createConnectionScanResults, add, patternLines } from "./connection-scan-results"
+import { PatternQuery } from "./pattern-query"
+
+val ONE_DAY = 24 * 60 * 60
+
+export type ConnectionScanPatternQuery = { "gtfs": GtfsData, "scanResults": ScanResultsFactory }
+
+export val createConnectionScanPatternQuery = (gtfs: GtfsData): ConnectionScanPatternQuery =>
+  { "gtfs": gtfs, "scanResults": scanResultsFactory(gtfs) }
+
+val scanTransfers = (query: ConnectionScanPatternQuery, results: ScanResults, origin: StopIdx, legs: Int32): Null =>
+  val transfers = query["gtfs"]["transfers"]
+  val start = transfers["offsets"][origin]
+  val end = transfers["offsets"][origin + 1]
+
+  range(start, end).for(t =>
+    if results.isTransferBetter(t, legs) then results.setTransfer(t, legs)
+  )
+
+  range(start, end).for(t =>
+    if results.isReachedByTransfer(t, legs) then
+      query.scanTransfers(results, transfers["destination"][t], results.getLegsAfterWalking(legs))
+  )
+
+// ConnectionScanAlgorithm.scan, but reading to the end: it stops at once without destinations
+val scanDay = (query: ConnectionScanPatternQuery, origin: StopID, departureTime: Time, running: UInt8[]): ConnectionIndex =>
+  val connections = query["gtfs"]["connections"]
+  val origins: OriginDepartureTimes = { "${origin}": departureTime }
+  val results = query["scanResults"].create(origins, [])
+
+  results.getOrigins().for(station => query.scanTransfers(results, station, 0))
+
+  range(firstArrivingAt(connections, departureTime), connections["length"]).for(c =>
+    if running[connections["trip"][c]] == 1u8 && results.isReachable(c) && results.isBetter(c) then
+      val legs = results.setConnection(c)
+
+      if legs != 0 then
+        query.scanTransfers(results, connections["arrivalStation"][c], legs)
+  )
+
+  return results.getConnectionIndex()
+
+// Scan a whole day from the origin and return the lines its patterns are written as
+export val plan = (query: ConnectionScanPatternQuery, origin: StopID, dateObj: Date): String[] =>
+  val date = getDateNumber(dateObj)
+  val running = query["gtfs"]["calendar"].runningOn(date, getDayOfWeek(date))
+  val results = createConnectionScanResults(query["gtfs"])
+
+  // an origin the feed has no station for is not reachable, which is how the scan treats it too
+  if query["gtfs"]["stopTable"].indexOf(origin) == UNKNOWN_STOP then
+    return results.patternLines()
+
+  var time = 1
+
+  while(() =>
+    if time >= ONE_DAY then
+      return false
+
+    time = results.add(query.scanDay(origin, time, running))
+    return true
+  )
+
+  return results.patternLines()
+
+export val toPatternQuery = (query: ConnectionScanPatternQuery): PatternQuery =>
+  { "plan": (origin: StopID, date: Date) => query.plan(origin, date) }

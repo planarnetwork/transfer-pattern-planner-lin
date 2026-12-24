@@ -1,0 +1,113 @@
+// Station codes are three characters wide, as they are in a file, so a line can be read as the
+// stations it names rather than guessed at.
+
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { sortBy, indexOf } from "std/array"
+import { contains } from "std/string"
+import { Date } from "std/datetime"
+import { Trip, TransfersByOrigin } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
+import { feed, st, t, tf } from "../../test/unit/generate/util"
+import { createStringResults } from "./string-results"
+import { createTransferPatternQuery, plan } from "./transfer-pattern-query"
+
+val DATE: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 16
+}
+
+val includes = (lines: String[], line: String): Boolean => lines.indexOf(line) >= 0
+
+val planned = (trips: Trip[], transfers: TransfersByOrigin = {}, origin: String = "AAA", date: Date = DATE): String[] =>
+  val network = createNetwork(feed(trips, transfers))
+  if network is Error then
+    return [network["message"]]
+
+  val lines = createTransferPatternQuery(network, () => createStringResults()).plan(origin, date)
+  return if lines is Error then [lines["message"]] else lines.sortBy(line => line)
+
+val direct = [t("1", [st("AAA", null, 1000), st("BBB", 1100, null)])]
+
+val footpathEnd = [
+  t("1", [
+    st("AAA", null, 1000),
+    st("BBB", 1030, null)
+  ]),
+  // only reachable by starting later, so it is found by a second scan or not at all
+  t("2", [
+    st("AAA", null, 1200),
+    st("CCC", 1230, null)
+  ]),
+  t("3", [
+    st("CCC", null, 1300),
+    st("BBB", 1330, null)
+  ])
+]
+
+run(suite("TransferPatternQuery", [
+  // a line of two stations is a direct journey, with nothing between its ends
+  test("finds the pattern of a direct journey", () =>
+    [expect(planned(direct)).toBe(["AAABBB"])]
+  ),
+
+  test("records the stop a journey changes at", () =>
+    val lines = planned([
+      t("1", [
+        st("AAA", null, 1000),
+        st("BBB", 1030, null)
+      ]),
+      t("2", [
+        st("BBB", null, 1100),
+        st("CCC", 1130, null)
+      ])
+    ])
+    // the scan starts at AAA, so it finds what runs from there. BBB to CCC on its own is found by
+    // the scan that starts at BBB
+    return [expect(lines).toBe(["AAABBB", "AAABBBCCC"])]
+  ),
+
+  test("records the stop a journey transfers at", () =>
+    val lines = planned(
+      [
+        t("1", [
+          st("AAA", null, 1000),
+          st("BBB", 1030, null)
+        ]),
+        t("2", [
+          st("CCC", null, 1100),
+          st("DDD", 1130, null)
+        ])
+      ],
+      { "BBB": [tf("BBB", "CCC", 60)] }
+    )
+    return [expect(lines.includes("AAABBBCCCDDD")).toBe(true)]
+  ),
+
+  // a path made only of footpaths, which has no departure for the next scan to start after
+  test("keeps scanning the day after a pattern that ends with a transfer", () =>
+    val lines = planned(footpathEnd, { "AAA": [tf("AAA", "DDD", 60)] })
+    return [
+      expect(lines.includes("AAABBB")).toBe(true),
+      expect(lines.includes("AAACCCBBB")).toBe(true)
+    ]
+  ),
+
+  test("finds nothing from an origin the feed has no stop for", () =>
+    [expect(planned(direct, {}, "ZZZ")).toBe([])]
+  ),
+
+  test("rejects a date the timetable has no calendar for", () =>
+    val later: Date = {
+      "year": 2031,
+      "month": 4,
+      "day": 18
+    }
+    val lines = planned(direct, {}, "AAA", later)
+    return [
+      expect(lines[0]).toSatisfy(message =>
+        message.contains("covers 20180101 to 20201231, so it cannot plan for 20310418")
+      )
+    ]
+  )
+]))

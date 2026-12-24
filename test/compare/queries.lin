@@ -1,0 +1,84 @@
+// The queries of queries.mjs
+
+import { concat, flatMap, filter } from "std/iter"
+import { indexOf } from "std/array"
+import { Date } from "std/datetime"
+
+export type Query = [String[], String[]]
+
+val LONDON = [
+  "EUS",
+  "MYB",
+  "STP",
+  "PAD",
+  "BFR",
+  "CTK",
+  "CST",
+  "CHX",
+  "LBG",
+  "WAE",
+  "VIC",
+  "VXH",
+  "WAT",
+  "OLD",
+  "MOG",
+  "KGX",
+  "LST",
+  "FST"
+]
+
+val BIRMINGHAM = ["BHM", "BMO", "BSW", "BHI"]
+
+val MANCHESTER = ["MCO", "MAN", "MCV", "EXD"]
+
+export val QUERIES: Query[] = [
+  [["MRF", "LVC", "LVJ", "LIV"], ["NRW"]],
+  [["TBW", "PDW"], ["HGS"]],
+  [["PDW", "MRN"], ["LVC", "LVJ", "LIV"]],
+  [["PDW", "AFK"], ["NRW"]],
+  [["PDW"], BIRMINGHAM],
+  [["PNZ"], ["DIS"]],
+  [["YRK"], ["DIS"]],
+  [["WEY"], ["RDG"]],
+  [["YRK"], ["NRW"]],
+  [BIRMINGHAM, MANCHESTER],
+  [BIRMINGHAM, ["EDB"]],
+  [["COV", "RUG"], ["MAN", "MCV"]],
+  [["YRK"], MANCHESTER],
+  [["STA"], ["PBO"]],
+  [["PNZ"], ["EDB"]],
+  [["RDG"], ["IPS"]],
+  [["DVP"], BIRMINGHAM],
+  [["BXB"], ["DVP"]],
+  [MANCHESTER, ["CBW", "CBE"]],
+  [MANCHESTER, LONDON],
+  [BIRMINGHAM, LONDON],
+  [["ORP"], LONDON],
+  [["EDB"], LONDON],
+  [["CBE", "CBW"], LONDON]
+]
+
+// Every origin of the queries, and NRW
+export val stations = (): String[] =>
+  val origins = concat(QUERIES.flatMap(query => query[0]), ["NRW"])
+  return origins.filter((station, i) => origins.indexOf(station) == i)
+
+export val DATES: Date[] = [
+  {
+    "year": 2027,
+    "month": 1,
+    "day": 12
+  },
+  {
+    "year": 2027,
+    "month": 1,
+    "day": 16
+  },
+  {
+    "year": 2027,
+    "month": 1,
+    "day": 17
+  }
+]
+
+export val TIMES: Int32[] = [18000, 36000, 63000, 82800]

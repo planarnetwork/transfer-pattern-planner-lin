@@ -1,0 +1,46 @@
+// Turn the file `transfer-patterns` writes into one file per station, for a planner that reads a
+// station when it is asked about rather than holding the feed.
+//
+//     lin build src/cli/pattern-files.lin -o pattern-files
+//     ./pattern-files transfer-patterns.gz stations/
+
+import { length } from "std/array"
+import { args, exit, print, printErr } from "std/io"
+import { tempDir, rm } from "std/fs"
+import { createStationPatternFiles, write, WrittenFiles } from "../generate/station-pattern-files"
+import { createStopTable } from "../gtfs/stop-table"
+import { createPatternLoader, lines } from "../pattern/format/pattern-loader"
+
+val writeStations = (patterns: String, directory: String, extension: String): WrittenFiles | Error =>
+  // only the lines are wanted here, so the table this would number stations in goes unused
+  val found = createPatternLoader(createStopTable()).lines(patterns)
+  if found is Error then
+    return found
+
+  val workDir = tempDir()
+  if workDir is Error then
+    return workDir
+
+  val written = createStationPatternFiles(workDir, extension).write(found, directory)
+  rm(workDir, { "recursive": true })
+  return written
+
+val arguments = args()
+
+if arguments.length() < 2 then
+  print(
+    "Please specify a transfer pattern file and a directory to write the stations to, and optionally what to call each file, which has to end .gz."
+  )
+else
+  print("Reading ${arguments[0]}")
+  val extension = if arguments.length() > 2 then arguments[2] else ".gz"
+  val written = writeStations(arguments[0], arguments[1], extension)
+
+  match written
+    is Error =>
+      printErr(written["message"])
+      exit(1)
+    else =>
+      print(
+        "${written["stations"]} stations, ${written["bytes"]} bytes in ${arguments[1]}"
+      )

@@ -1,0 +1,5 @@
+import { Date } from "std/datetime"
+import { StopID } from "../gtfs/stop-table"
+
+// Finds the patterns of a whole day from one station
+export type PatternQuery = { "plan": (StopID, Date) => String[] | Error }

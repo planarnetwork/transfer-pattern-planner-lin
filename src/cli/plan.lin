@@ -1,0 +1,67 @@
+// Plan from Birmingham to the London terminals and print the journeys:
+//
+//     lin build src/cli/plan.lin -o plan && GTFS=gtfs.zip TRANSFER_PATTERNS=transfer-patterns.gz ./plan
+
+import { for, map } from "std/iter"
+import { length } from "std/array"
+import { join, padStart, toString } from "std/string"
+import { print, printErr, exit } from "std/io"
+import { now, elapsed } from "std/time"
+import { today } from "std/datetime"
+import { getQuery } from "../container"
+import { Journey } from "../journey/journey"
+import { plan } from "../query/depart-after-query"
+
+val toTime = (time: Int32): String =>
+  val hours = time / 3600
+  val minutes = (time - hours * 3600) / 60
+  val seconds = time - hours * 3600 - minutes * 60
+
+  return [hours, minutes, seconds].map(v => v.toString().padStart(2, "0")).join(":")
+
+val journeyToString = (j: Journey): String =>
+  val stops = [j["legs"][0]["origin"], ...j["legs"].map(leg => leg["destination"])].join("-")
+
+  return "${toTime(j["departureTime"])}, ${toTime(j["arrivalTime"])}, ${stops}"
+
+val run = (): Null | Error =>
+  val query = getQuery()
+  if query is Error then
+    return query
+
+  val started = now()
+  val results = query.plan(
+    ["BHM", "BMO", "BSW", "BHI"],
+    [
+      "EUS",
+      "MYB",
+      "STP",
+      "PAD",
+      "BFR",
+      "CTK",
+      "CST",
+      "CHX",
+      "LBG",
+      "WAE",
+      "VIC",
+      "VXH",
+      "WAT",
+      "OLD",
+      "MOG",
+      "KGX",
+      "LST",
+      "FST"
+    ],
+    today(),
+    3600 * 4 + 1800
+  )
+  if results is Error then
+    return results
+
+  print("query: ${elapsed(started)}ms")
+  results.for(result => print(journeyToString(result)))
+
+val result = run()
+if result is Error then
+  printErr(result["message"])
+  exit(1)
