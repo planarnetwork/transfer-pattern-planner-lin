@@ -95,7 +95,7 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1, Lin 2.0.3, the best of three runs, at a load of 16 to 31 for generation and 30 to 40 for queries. Totals are wall clock, peak memory is that of the same run.
 
-These timings are provisional. Lin 2.0.3 cannot build this code as it stands, so they are of a copy that renames three functions and holds the pattern tree of `StringResults` in arrays.
+These timings are provisional: they were taken before Lin could build this code as it stands, of a copy that renames three functions and holds the pattern tree of `StringResults` in arrays. The 576 plans cost the same built from the code as it is. Most of their gap to the original is a known cost in Lin: telling the two kinds of leg apart with `is` checks the whole value, where the original looks for one key.
 
 | generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
 |---|---|---|---|---|
