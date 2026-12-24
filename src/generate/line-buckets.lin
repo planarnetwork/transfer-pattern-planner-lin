@@ -48,9 +48,11 @@ val flush = (buckets: LineBuckets): Null =>
   buckets["held"] = 0
 
 export val addLine = (buckets: LineBuckets, bucket: String, line: String): Null =>
-  val lines = buckets["lines"][bucket] ?? []
-  lines.push(line)
-  buckets["lines"][bucket] = lines
+  val lines = buckets["lines"][bucket]
+  if lines == null then
+    buckets["lines"][bucket] = [line]
+  else
+    lines.push(line)
 
   buckets["held"] = buckets["held"] + 1
   if buckets["held"] >= BATCH then

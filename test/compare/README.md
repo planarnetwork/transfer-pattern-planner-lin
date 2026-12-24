@@ -24,3 +24,17 @@ node journeys.mjs node_modules gtfs.zip original.gz > original.txt
 ./journeys gtfs.zip original.gz > port.txt
 cmp original.txt port.txt
 ```
+
+Before a release
+----------------
+
+`query-times.lin` plans the same queries from one pattern file and writes nothing but their times.
+Run it, and the generation above, on the last release and on the change, and compare both the times
+and the instructions. Anything over 2% up needs a reason.
+
+```
+lin build query-times.lin -o query-times
+./query-times gtfs.zip original.gz
+LIN_NO_AVX512=1 lin build query-times.lin -o query-counts
+valgrind --tool=callgrind ./query-counts gtfs.zip original.gz
+```
