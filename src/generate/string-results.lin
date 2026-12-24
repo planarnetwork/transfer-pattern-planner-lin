@@ -48,7 +48,11 @@ val descend = (node: PatternNode, stop: StopID): PatternNode =>
   nodeAt(node["children"], stop)
 
 val patternsBetween = (results: StringResults, from: StopID, to: StopID): PatternNode =>
-  val destinations = results["journeys"][from] ?? {}
+  val existing = results["journeys"][from]
+  if existing != null then
+    return nodeAt(existing, to)
+
+  val destinations: { String: PatternNode } = {}
   results["journeys"][from] = destinations
   return nodeAt(destinations, to)
 

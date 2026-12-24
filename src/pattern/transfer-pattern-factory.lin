@@ -26,7 +26,11 @@ export val createTransferPatternFactory = (patternRepository: TransferPatternRep
   }
 
 val childOf = (tree: PatternTree, stop: StopIdx): PatternTree =>
-  val child = tree[stop] ?? {}
+  val existing = tree[stop]
+  if existing != null then
+    return existing
+
+  val child: PatternTree = {}
   tree[stop] = child
   return child
 
