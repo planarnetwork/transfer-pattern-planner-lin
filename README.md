@@ -93,32 +93,31 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 ## Performance
 
-The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1, Lin 2.0.3, the best of three runs, at a load of 16 to 31 for generation and 30 to 40 for queries. Totals are wall clock, peak memory is that of the same run.
-
-These timings are provisional: they were taken before Lin could build this code as it stands, of a copy that renames three functions and holds the pattern tree of `StringResults` in arrays. The 576 plans cost the same built from the code as it is. Most of their gap to the original is a known cost in Lin: telling the two kinds of leg apart with `is` checks the whole value, where the original looks for one key.
+The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1, Lin 2.1.0, the best run of each figure, at a load of 2 to 4. Totals are wall clock.
 
 | generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
 |---|---|---|---|---|
 | | 1 thread | 1 thread | 8 threads | 8 threads |
-| csa: load and prepare | 2.9s | 1.3s | 2.9s | 1.3s |
-| csa: plan 30 stations | 21.1s | 18.9s | 3.2s | 2.6s |
-| csa: merge 514,794 patterns | 0.71s | 0.33s | 0.61s | 0.33s |
-| csa: total | 24.7s | 20.5s | 6.8s | 4.2s |
-| csa: peak memory | 0.73GB | 0.49GB | 1.05GB | 0.49GB |
-| raptor: load and prepare | 2.7s | 1.2s | 2.8s | 1.2s |
-| raptor: plan 30 stations | 28.4s | 25.1s | 5.5s | 4.4s |
-| raptor: merge 500,233 patterns | 0.65s | 0.36s | 0.69s | 0.35s |
-| raptor: total | 31.7s | 26.7s | 9.2s | 5.9s |
-| raptor: peak memory | 0.77GB | 0.35GB | 1.85GB | 0.35GB |
+| csa: load and prepare | 3.0s | 1.3s | 2.9s | 1.3s |
+| csa: plan 30 stations | 20.6s | 17.7s | 3.0s | 2.6s |
+| csa: merge 514,794 patterns | 0.62s | 0.33s | 0.66s | 0.33s |
+| csa: total | 24.3s | 19.4s | 6.8s | 4.2s |
+| csa: peak memory | 0.76GB | 0.49GB | 1.14GB | 0.49GB |
+| raptor: load and prepare | 2.8s | 1.2s | 2.7s | 1.3s |
+| raptor: plan 30 stations | 24.7s | 21.7s | 5.5s | 4.3s |
+| raptor: merge 500,233 patterns | 0.65s | 0.31s | 0.66s | 0.32s |
+| raptor: total | 28.3s | 23.3s | 9.2s | 6.0s |
+| raptor: peak memory | 0.68GB | 0.34GB | 1.82GB | 0.34GB |
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|
-| read the feed | 3.2s | 1.4s |
-| read the patterns | 117ms | 43ms |
-| 576 plans | 276ms | 650ms |
-| peak memory | 1.2GB | 0.59GB |
+| read the feed | 3.0s | 1.5s |
+| read the patterns | 111ms | 43ms |
+| 576 plans | 247ms | 557ms |
 
-The same copy finds the same patterns as the original, by either algorithm, and the same journeys: 100,362 from the raptor patterns and 94,949 from the connection scan's, each program reading the file the other wrote.
+Most of the gap in the 576 plans is a known cost in Lin: telling the two kinds of leg apart with `is` checks the whole value, where the original looks for one key.
+
+This port finds the same patterns as the original, by either algorithm, and the same journeys: 100,362 from the raptor patterns and 94,949 from the connection scan's, each program reading the file the other wrote.
 
 ## Differences from the original
 
