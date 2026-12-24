@@ -11,7 +11,7 @@
 
 import { push, length } from "std/array"
 import { for, range, while } from "std/iter"
-import { keys } from "std/object"
+import { entries } from "std/object"
 import { join } from "std/string"
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { Network } from "../../lin_modules/raptor-lin/src/network/network"
@@ -35,29 +35,22 @@ export val createStringResults = (): StringResults =>
 val newNode = (): PatternNode =>
   { "children": {}, "end": false }
 
-val descend = (node: PatternNode, stop: StopID): PatternNode =>
-  val child = node["children"][stop]
-  if child != null then
-    return child
+val nodeAt = (nodes: { String: PatternNode }, stop: StopID): PatternNode =>
+  val existing = nodes[stop]
+  if existing != null then
+    return existing
 
   val added = newNode()
-  node["children"][stop] = added
+  nodes[stop] = added
   return added
+
+val descend = (node: PatternNode, stop: StopID): PatternNode =>
+  nodeAt(node["children"], stop)
 
 val patternsBetween = (results: StringResults, from: StopID, to: StopID): PatternNode =>
-  val destinations = results["journeys"][from]
-  if destinations == null then
-    val pattern = newNode()
-    results["journeys"][from] = { "${to}": pattern }
-    return pattern
-
-  val pattern = destinations[to]
-  if pattern != null then
-    return pattern
-
-  val added = newNode()
-  destinations[to] = added
-  return added
+  val destinations = results["journeys"][from] ?? {}
+  results["journeys"][from] = destinations
+  return nodeAt(destinations, to)
 
 // File a path under the pair of stops it runs between.
 //
@@ -163,11 +156,11 @@ val writeNode = (node: PatternNode, origin: StopID, destination: StopID, changeP
   if node["end"] then
     into.push("${origin}${changePoints}${destination}")
 
-  keys(node["children"]).for(stop =>
-    val child = node["children"][stop]
-    if child != null then
-      writeNode(child, origin, destination, "${changePoints}${stop}", into)
-  )
+  node["children"]
+    .entries()
+    .for(
+      ([stop, child]) => writeNode(child, origin, destination, "${changePoints}${stop}", into)
+    )
 
 // The lines these patterns are written as, one per pattern: the stations it calls at, three
 // characters each, with nothing between them.
@@ -177,14 +170,10 @@ val writeNode = (node: PatternNode, origin: StopID, destination: StopID, changeP
 export val lines = (results: StringResults): String[] =>
   val written: String[] = []
 
-  keys(results["journeys"]).for(origin =>
-    val destinations = results["journeys"][origin]
-    if destinations != null then
-      keys(destinations).for(destination =>
-        val pattern = destinations[destination]
-        if pattern != null then
-          writeNode(pattern, origin, destination, "", written)
-      )
-  )
+  results["journeys"]
+    .entries()
+    .for(([origin, destinations]) =>
+      destinations.entries().for(([destination, pattern]) => writeNode(pattern, origin, destination, "", written))
+    )
 
   return written

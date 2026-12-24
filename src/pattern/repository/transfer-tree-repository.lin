@@ -4,7 +4,7 @@
 // node its last stop sits at, and reading one back is climbing to the root.
 
 import { push, length, reverse, slice, sortBy } from "std/array"
-import { for, while } from "std/iter"
+import { map, while } from "std/iter"
 import { StopIdx } from "../../gtfs/stop-table"
 import { NO_NODE } from "./transfer-tree-nodes"
 import { StationTransferTree, endsAt } from "./station-transfer-tree"
@@ -58,10 +58,7 @@ export val getPatterns = (repository: TransferTreeRepository, origin: StopIdx, d
   if ends == null then
     return []
 
-  val patterns: StopIdx[][] = []
-  ends.for(end => patterns.push(repository.stopsOf(end, origin)))
-
-  return patterns.sortBy(pattern => pattern.length())
+  return ends.map(end => repository.stopsOf(end, origin)).sortBy(pattern => pattern.length())
 
 export val toTransferPatternRepository = (repository: TransferTreeRepository): TransferPatternRepository =>
   {

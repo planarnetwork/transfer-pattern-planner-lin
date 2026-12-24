@@ -14,7 +14,7 @@
 
 import { push, length } from "std/array"
 import { for, map, range } from "std/iter"
-import { keys } from "std/object"
+import { entries } from "std/object"
 import { Interchange, StopID, StopIndex, StopTime, Time, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { GTFSFeed, loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
 import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
@@ -64,7 +64,6 @@ val addTrip = (index: TripIndex, origin: StopIdx, destination: StopIdx, trip: Tr
     index[origin][destination] = [trip]
   else if trips[trips.length() - 1]["number"] != trip["number"] then
     trips.push(trip)
-  return null
 
 // Index every trip under each pair of stations it can be boarded and alighted between, obeying the
 // pick up and set down markers of its calls.
@@ -101,11 +100,9 @@ val indexTransfersByDestination = (transfers: Transfer[], stops: StopTable): Tra
   transfers.for(transfer =>
     val origin = stops.intern(transfer["origin"])
     val destination = stops.intern(transfer["destination"])
-    val between = index[origin][destination]
-    if between == null then
-      index[origin][destination] = [transfer]
-    else
-      between.push(transfer)
+    val between = index[origin][destination] ?? []
+    between.push(transfer)
+    index[origin][destination] = between
   )
 
   return index
@@ -114,9 +111,7 @@ val indexTransfersByDestination = (transfers: Transfer[], stops: StopTable): Tra
 // no time for interchanges in no time, and one the patterns named first may not be in here at all.
 val indexInterchange = (interchange: Interchange, stops: StopTable): InterchangeTimes =>
   val times: InterchangeTimes = {}
-
-  keys(interchange).for(station => times[stops.intern(station)] = interchange[station] ?? 0)
-
+  interchange.entries().for(([station, time]) => times[stops.intern(station)] = time)
   return times
 
 // Puts a feed into the terms this planner works in. The stop table is shared with the transfer

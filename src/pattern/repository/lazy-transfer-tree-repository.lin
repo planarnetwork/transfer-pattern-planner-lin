@@ -13,7 +13,7 @@
 // says.
 
 import { push, length, slice, unique } from "std/array"
-import { filter, find, for } from "std/iter"
+import { filter, find, findMap } from "std/iter"
 import { StopIdx, StopTable, nameOf } from "../../gtfs/stop-table"
 import { PatternLoader, createPatternLoader, load } from "../format/pattern-loader"
 import { PatternProvider } from "../format/pattern-provider"
@@ -56,8 +56,10 @@ val read = (repository: LazyTransferTreeRepository, origin: StopIdx): TransferTr
 val hold = (repository: LazyTransferTreeRepository, origin: StopIdx): Null | Error =>
   val held = repository["stations"].find(station => station["stop"] == origin)
   if held != null then
-    repository["stations"] = repository["stations"].filter(station => station["stop"] != origin)
-    repository["stations"].push(held)
+    repository["stations"] = [
+      ...repository["stations"].filter(station => station["stop"] != origin),
+      held
+    ]
     return null
 
   val patterns = repository.read(origin)
@@ -65,7 +67,6 @@ val hold = (repository: LazyTransferTreeRepository, origin: StopIdx): Null | Err
     return patterns
 
   repository["stations"].push({ "stop": origin, "patterns": patterns })
-  return null
 
 // Drop the stations asked for longest ago, keeping at least what the query being prepared needs: a
 // group larger than the limit is worth holding for the length of a query rather than failing.
@@ -74,19 +75,11 @@ val forget = (repository: LazyTransferTreeRepository, keep: Int32): Null =>
   val held = repository["stations"].length()
   if held > limit then
     repository["stations"] = repository["stations"].slice(held - limit, held)
-  return null
 
 // Read the stations a query is about to ask about, and keep the ones already held.
 export val prepare = (repository: LazyTransferTreeRepository, origins: StopIdx[]): Null | Error =>
   val wanted = origins.unique()
-  var failure: Error | Null = null
-
-  wanted.for(origin =>
-    if failure == null then
-      val result = repository.hold(origin)
-      if result is Error then
-        failure = result
-  )
+  val failure = wanted.findMap(origin => repository.hold(origin))
 
   repository.forget(wanted.length())
   return failure
