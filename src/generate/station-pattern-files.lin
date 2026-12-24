@@ -10,8 +10,8 @@
 //
 // The files are gzip, there being no brotli in Lin's standard library.
 
-import { length, sortBy, reverse } from "std/array"
-import { for, filter, map, findMap, repeat } from "std/iter"
+import { length, sortBy, reverse, sum } from "std/array"
+import { for, filter, map, repeat, tryMap } from "std/iter"
 import { error, fromEntries } from "std/object"
 import { join, endsWith } from "std/string"
 import { join as joinPath, basename } from "std/path"
@@ -56,7 +56,7 @@ val dealer = (buckets: LineBuckets): (String) => Null =>
 
 // One station's patterns, in order and front coded as the merged file is, so the same reader makes
 // sense of either. Returns the size of the file written.
-val writeStation = (files: StationPatternFiles, buckets: LineBuckets, station: String, directory: String): Int32 | Error =>
+val writeStation = (files: StationPatternFiles, buckets: LineBuckets, station: String, directory: String): Int64 | Error =>
   val patterns = buckets.sortedLines(station)
   if patterns is Error then
     return patterns
@@ -97,25 +97,19 @@ val finish = (files: StationPatternFiles, buckets: LineBuckets, directory: Strin
   if stations is Error then
     return stations
 
-  var bytes: Int64 = 0
-  val failure = stations.findMap(station =>
+  val sizes = stations.tryMap(station =>
     val size = files.writeStation(buckets, station, directory)
     rm(files.stationFile(station), null)
-    if size is Error then
-      return size
-
-    bytes = bytes + size
-    return null
+    return size
   )
-
-  if failure is Error then
-    return failure
+  if sizes is Error then
+    return sizes
 
   val removed = files.removeWithdrawn(directory, stations)
   if removed is Error then
     return removed
 
-  return { "stations": stations.length(), "bytes": bytes }
+  return { "stations": stations.length(), "bytes": sum(sizes) }
 
 export val write = (files: StationPatternFiles, lines: String[], directory: String): WrittenFiles | Error =>
   val prepared = files.prepare(directory)

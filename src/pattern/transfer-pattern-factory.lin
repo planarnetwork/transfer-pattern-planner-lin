@@ -1,7 +1,7 @@
 // Creates transfer patterns
 
-import { for, map, filter, every, some, reduce, findMap } from "std/iter"
-import { push } from "std/array"
+import { for, map, filter, every, reduce, findMap, tryMap } from "std/iter"
+import { contains } from "std/array"
 import { entries } from "std/object"
 import { DateNumber, DayOfWeek } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { StopIdx } from "../gtfs/stop-table"
@@ -38,7 +38,7 @@ val childOf = (tree: PatternTree, stop: StopIdx): PatternTree =>
 // same tree, so the journey is offered once rather than twice. Origins are not filtered this way:
 // each has its own tree and nothing joins them, so such a pattern would have no substitute.
 val doesNotContainAnotherDestination = (pattern: StopIdx[], destinations: StopIdx[]): Boolean =>
-  destinations.every(destination => !pattern.some(stop => stop == destination))
+  destinations.every(destination => !pattern.contains(destination))
 
 val getPatternNodes = (factory: TransferPatternFactory, parent: StopIdx, tree: PatternTree, date: DateNumber, dow: DayOfWeek): TransferPatternNode[] =>
   tree
@@ -71,14 +71,4 @@ val getTransferPatternForOrigin = (factory: TransferPatternFactory, origin: Stop
 // Create a transfer pattern for every origin. Each transfer pattern may arrive at a different
 // destination.
 export val getTransferPatterns = (factory: TransferPatternFactory, origins: StopIdx[], destinations: StopIdx[], date: DateNumber, dow: DayOfWeek): TransferPattern[] | Error =>
-  val patterns: TransferPattern[] = []
-  val failure = origins.findMap(origin =>
-    val pattern = factory.getTransferPatternForOrigin(origin, destinations, date, dow)
-    if pattern is Error then
-      return pattern
-
-    patterns.push(pattern)
-    return null
-  )
-
-  return failure ?? patterns
+  origins.tryMap(origin => factory.getTransferPatternForOrigin(origin, destinations, date, dow))
