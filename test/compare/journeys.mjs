@@ -26,8 +26,8 @@ const out = [];
 
 const time = value => value >= 2147483647 ? "-" : String(value);
 
-async function write(journeys) {
-  for (const j of await journeys) {
+function write(journeys) {
+  for (const j of journeys) {
     out.push(`J ${j.origin} ${j.destination} ${j.departureTime} ${j.arrivalTime}`);
 
     for (const leg of j.legs) {
@@ -46,18 +46,30 @@ async function write(journeys) {
 
 started = performance.now();
 
+const planned = [];
+
 for (const date of DATES) {
   const day = new Date(Math.floor(date / 10000), Math.floor(date / 100) % 100 - 1, date % 100);
 
   for (const at of TIMES) {
     for (const [origins, destinations] of QUERIES) {
-      out.push(`Q ${date} ${at} ${origins.join()} ${destinations.join()}`);
-      await write(unfiltered.plan(origins, destinations, day, at));
-      out.push("F");
-      await write(filtered.plan(origins, destinations, day, at));
+      planned.push({
+        title: `Q ${date} ${at} ${origins.join()} ${destinations.join()}`,
+        unfiltered: await unfiltered.plan(origins, destinations, day, at),
+        filtered: await filtered.plan(origins, destinations, day, at)
+      });
     }
   }
 }
 
+// timed before anything is written, so that the output does not count
 console.error(`queries: ${Math.round(performance.now() - started)}ms`);
+
+for (const query of planned) {
+  out.push(query.title);
+  write(query.unfiltered);
+  out.push("F");
+  write(query.filtered);
+}
+
 console.log(out.join("\n"));

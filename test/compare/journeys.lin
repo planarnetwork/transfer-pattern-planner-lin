@@ -4,6 +4,7 @@
 //   ./journeys <gtfs.zip> <patterns.gz> > port.txt
 
 import { for, map } from "std/iter"
+import { push } from "std/array"
 import { join, toString } from "std/string"
 import { print, printErr, args, exit } from "std/io"
 import { now, elapsed } from "std/time"
@@ -16,6 +17,8 @@ import { createPatternLoader, load } from "../../src/pattern/format/pattern-load
 import { toTransferPatternRepository } from "../../src/pattern/repository/transfer-tree-repository"
 import { DepartAfterQuery, createDepartAfterQuery, plan } from "../../src/query/depart-after-query"
 import { QUERIES, DATES, TIMES } from "./queries"
+
+type Planned = { "title": String, "unfiltered": Journey[] | Error, "filtered": Journey[] | Error }
 
 val time = (value: Int32): String =>
   if value >= NO_END_TIME then "-" else value.toString()
@@ -67,20 +70,28 @@ val run = (feed: String, patternFile: String): Null | Error =>
   val filtered = createDepartAfterQuery(gtfs, patterns)
   started = now()
 
+  val planned: Planned[] = []
   DATES.for(date =>
     TIMES.for(at =>
       QUERIES.for(query =>
-        print(
-          "Q ${getDateNumber(date)} ${at} ${query[0].join(",")} ${query[1].join(",")}"
-        )
-        write(unfiltered.plan(query[0], query[1], date, at))
-        print("F")
-        write(filtered.plan(query[0], query[1], date, at))
+        planned.push({
+          "title": "Q ${getDateNumber(date)} ${at} ${query[0].join(",")} ${query[1].join(",")}",
+          "unfiltered": unfiltered.plan(query[0], query[1], date, at),
+          "filtered": filtered.plan(query[0], query[1], date, at)
+        })
       )
     )
   )
 
+  // timed before anything is written, so that the output does not count
   printErr("queries: ${elapsed(started)}ms")
+
+  planned.for(query =>
+    print(query["title"])
+    write(query["unfiltered"])
+    print("F")
+    write(query["filtered"])
+  )
 
 val arguments = args()
 val result = run(arguments[0], arguments[1])
