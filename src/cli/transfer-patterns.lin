@@ -18,7 +18,6 @@ import { tempDir, rm } from "std/fs"
 import { now, elapsed } from "std/time"
 import { Date, parseIsoDate } from "std/datetime"
 import { parseInt32 } from "std/number"
-import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
 import { toBytes } from "../../lin_modules/gtfs-lin/src/source"
 import { readZip, ZipEntry, EntrySink } from "../../lin_modules/gtfs-lin/src/zip-reader"
@@ -26,7 +25,6 @@ import { newFieldParser, write, end } from "../../lin_modules/gtfs-lin/src/csv-p
 import { entityTypeOf } from "../../lin_modules/gtfs-lin/src/entity-type"
 import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
 import { loadGtfs } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
-import { runningOn } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
 import { StopID } from "../gtfs/stop-table"
 import { checkCodeWidths } from "../pattern/format/pattern-format"
 import { PatternQuery } from "../generate/pattern-query"
@@ -34,6 +32,7 @@ import { createStringResults } from "../generate/string-results"
 import { createTransferPatternQuery, toPatternQuery } from "../generate/transfer-pattern-query"
 import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../generate/connection-scan-pattern-query"
 import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-merge"
+import { shareTimetable } from "../generate/shared-timetable"
 import { runWorker } from "./transfer-pattern-worker"
 
 val USAGE = "Please specify a GTFS file and date, and optionally where to write the patterns, which has to end .gz. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
@@ -143,13 +142,8 @@ val generateWithConnectionScan = (filename: String, date: Date, stops: StopID[],
   if widths is Error then
     return widths
 
-  // the calendar keeps the trips running on the date it was last asked about, so it is asked now
-  // and the workers only read it
-  val dateNumber = getDateNumber(date)
-  gtfs["calendar"].runningOn(dateNumber, getDayOfWeek(dateNumber))
-
   return generate(
-    frozen(gtfs),
+    frozen(shareTimetable(gtfs, date)),
     timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
     stops,
     date,

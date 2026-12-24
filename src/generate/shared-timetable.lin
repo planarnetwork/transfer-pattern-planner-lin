@@ -1,0 +1,67 @@
+// The connections running on one date, and the footpaths and interchange between them.
+//
+// The workers are threads that read one frozen copy, so there is no counterpart to
+// readSharedTimetable. What is kept is leaving out the connections of other days, which every scan
+// would otherwise read past.
+
+import { length, push, arrayAllocateFilled } from "std/array"
+import { for, range } from "std/iter"
+import { Date } from "std/datetime"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { Connections, connectionList, push as addConnection } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/connections"
+import { GtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { runningOn, tripCalendar } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
+
+// The timetable of the date, with its trips numbered among those that run on it
+export val shareTimetable = (gtfs: GtfsData, dateObj: Date): GtfsData =>
+  val date = getDateNumber(dateObj)
+  val dow = getDayOfWeek(date)
+  val running = gtfs["calendar"].runningOn(date, dow)
+  val connections = gtfs["connections"]
+  val tripIndex = arrayAllocateFilled(gtfs["trips"].length(), -1)
+  val trips: Trip[] = []
+  val kept = connectionList()
+
+  // the connections are read in arrival order, so the ones kept stay sorted
+  range(0, connections["length"]).for(c =>
+    val trip = connections["trip"][c]
+
+    if running[trip] == 1u8 then
+      if tripIndex[trip] == -1 then
+        tripIndex[trip] = trips.length()
+        trips.push(gtfs["trips"][trip])
+
+      kept.addConnection(
+        connections["departureStation"][c],
+        connections["arrivalStation"][c],
+        connections["departureTime"][c],
+        connections["arrivalTime"][c],
+        tripIndex[trip],
+        connections["board"][c],
+        connections["alight"][c]
+      )
+  )
+
+  val shared: Connections = {
+    "length": kept["trip"].length(),
+    "departureStation": kept["departureStation"],
+    "arrivalStation": kept["arrivalStation"],
+    "departureTime": kept["departureTime"],
+    "arrivalTime": kept["arrivalTime"],
+    "trip": kept["trip"],
+    "board": kept["board"],
+    "alight": kept["alight"]
+  }
+  val calendar = tripCalendar(trips)
+
+  // the calendar keeps the answer for the date it was last asked about, so it is asked now and the
+  // scans only read it
+  calendar.runningOn(date, dow)
+
+  return {
+    ...gtfs,
+    "connections": shared,
+    "trips": trips,
+    "calendar": calendar
+  }

@@ -5,6 +5,7 @@ import { Interchange, Trip, TransfersByOrigin } from "../../lin_modules/gtfs-lin
 import { toGtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
 import { feed, st, t, tf } from "../../test/unit/generate/util"
 import { createConnectionScanPatternQuery, plan } from "./connection-scan-pattern-query"
+import { shareTimetable } from "./shared-timetable"
 
 val DATE: Date = {
   "year": 2018,
@@ -20,6 +21,17 @@ val planned = (trips: Trip[], transfers: TransfersByOrigin = {}, interchange: In
     [gtfs["message"]]
   else
     createConnectionScanPatternQuery(gtfs).plan(origin, DATE).sortBy(line => line)
+
+// The patterns from the feed and from the timetable of the date alone
+val plannedBoth = (trips: Trip[], transfers: TransfersByOrigin): String[][] =>
+  val gtfs = toGtfsData(feed(trips, transfers))
+  return if gtfs is Error then
+    [[gtfs["message"]]]
+  else
+    [
+      createConnectionScanPatternQuery(gtfs).plan("AAA", DATE).sortBy(line => line),
+      createConnectionScanPatternQuery(shareTimetable(gtfs, DATE)).plan("AAA", DATE).sortBy(line => line)
+    ]
 
 val direct = [t("1", [st("AAA", null, 1000), st("BBB", 1100, null)])]
 
@@ -186,6 +198,27 @@ run(suite("ConnectionScanPatternQuery", [
       expect(lines.includes("AAABBB")).toBe(true),
       expect(lines.includes("AAACCCBBB")).toBe(true)
     ]
+  ),
+
+  test("finds the same patterns from a timetable shared with a worker", () =>
+    val found = plannedBoth(
+      [
+        t("1", [
+          st("AAA", null, 1000),
+          st("BBB", 1030, null)
+        ]),
+        t("2", [
+          st("BBB", null, 1100),
+          st("CCC", 1130, null)
+        ]),
+        t("3", [
+          st("CCC", null, 1000),
+          st("DDD", 1130, null)
+        ])
+      ],
+      { "BBB": [tf("BBB", "DDD", 60)] }
+    )
+    return [expect(found[1]).toBe(found[0])]
   ),
 
   test("finds nothing from an origin the feed has no stop for", () =>

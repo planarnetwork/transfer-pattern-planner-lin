@@ -12,16 +12,15 @@ import { tempDir, rm } from "std/fs"
 import { now, elapsed } from "std/time"
 import { Date, parseIsoDate } from "std/datetime"
 import { parseInt32 } from "std/number"
-import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
 import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
 import { loadGtfs } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
-import { runningOn } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/trip-calendar"
 import { PatternQuery } from "../../src/generate/pattern-query"
 import { createStringResults } from "../../src/generate/string-results"
 import { createTransferPatternQuery, toPatternQuery } from "../../src/generate/transfer-pattern-query"
 import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../../src/generate/connection-scan-pattern-query"
 import { createTransferPatternMerge, merge } from "../../src/generate/transfer-pattern-merge"
+import { shareTimetable } from "../../src/generate/shared-timetable"
 import { runWorker } from "../../src/cli/transfer-pattern-worker"
 import { stations } from "./queries"
 
@@ -63,12 +62,11 @@ val run = (feedPath: String, dateString: String, algorithm: String, workers: Int
     if gtfs is Error then
       return gtfs
 
-    val dateNumber = getDateNumber(date)
-    gtfs["calendar"].runningOn(dateNumber, getDayOfWeek(dateNumber))
+    val running = frozen(shareTimetable(gtfs, date))
     printErr("load: ${elapsed(started)}ms")
 
     return generate(
-      frozen(gtfs),
+      running,
       timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
       date,
       workers,
