@@ -1,36 +1,36 @@
 // Creates journeys from an array of legs.
 
-import { length, slice, findIndex, findLastIndex } from "std/array"
-import { reduce } from "std/iter"
+import { length, reverse } from "std/array"
+import { findMap } from "std/iter"
 import { Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
-import { AnyLeg, Journey, Transfer, isTransfer } from "./journey"
+import { arrivalOf } from "../pattern/transfer-pattern-node"
+import { AnyLeg, Journey, Transfer } from "./journey"
 
-val walking = (legs: AnyLeg[]): Duration =>
-  legs.reduce(0, (total: Int32, leg: AnyLeg) =>
-    match leg
-      is Transfer => total + leg["duration"]
-      else => total
-  )
-
+// The first train's departure, less the walking before it
 val getDepartureTime = (legs: AnyLeg[]): Time =>
-  val first = legs.findIndex((leg, _) => !isTransfer(leg))
-  if first == -1 then
-    return 0
+  var walked: Duration = 0
 
-  val leg = legs[first]
-  return match leg
-    is Transfer => 0
-    else => leg["stopTimes"][0]["departureTime"] - walking(legs.slice(0, first))
+  return legs.findMap(leg =>
+    if leg is Transfer then
+      walked = walked + leg["duration"]
+      return null
 
+    return leg["stopTimes"][0]["departureTime"] - walked
+  ) ?? 0
+
+// The last train's arrival, plus the walking after it
 val getArrivalTime = (legs: AnyLeg[]): Time =>
-  val last = legs.findLastIndex((leg, _) => !isTransfer(leg))
-  if last == -1 then
-    return 0
+  var walked: Duration = 0
 
-  val leg = legs[last]
-  return match leg
-    is Transfer => 0
-    else => leg["stopTimes"][leg["stopTimes"].length() - 1]["arrivalTime"] + walking(legs.slice(last + 1, legs.length()))
+  return legs
+    .reverse()
+    .findMap(leg =>
+      if leg is Transfer then
+        walked = walked + leg["duration"]
+        return null
+
+      return arrivalOf(leg) + walked
+    ) ?? 0
 
 // Take the given legs and calculate the journey origin, destination, departureTime and arrivalTime
 export val getJourney = (legs: AnyLeg[]): Journey =>

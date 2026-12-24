@@ -42,9 +42,6 @@ val getJourneysFromNode = (node: TransferPatternNode, time: Time, transfers: Tra
     else
       null
 
-  if timetableLegs.length() == 0 then
-    return walked
-
   val rest: JourneyLegs[] = if children.length() == 0 then
     timetableLegs.map(leg => [...transfers, leg])
   else

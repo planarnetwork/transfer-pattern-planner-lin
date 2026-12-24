@@ -8,6 +8,7 @@
 
 import { push, length } from "std/array"
 import { for, range, reduce } from "std/iter"
+import { error } from "std/object"
 import { byteAt, lengthBytes, substringBytes } from "std/string"
 import { StopIdx, StopTable, intern } from "../../gtfs/stop-table"
 import { CODE_WIDTH, sharedStops } from "./pattern-format"
@@ -44,8 +45,7 @@ export val createTransferTreeBuilder = (stops: StopTable): TransferTreeBuilder =
   }
 
 val fail = (builder: TransferTreeBuilder, message: String): Null =>
-  builder["failure"] = { "type": "error", "message": message }
-  return null
+  builder["failure"] = error(message)
 
 // Keyed by characters rather than string, so a national file cuts out its station codes once each
 val idOf = (builder: TransferTreeBuilder, line: String, at: Int32): StopIdx =>
@@ -73,7 +73,6 @@ val closeOrigin = (builder: TransferTreeBuilder): Null =>
 
   builder["from"][origin] = createStationTransferTree(builder["open"])
   builder["open"] = {}
-  return null
 
 // A sorted file finishes with one origin before starting the next, so only the origin being read
 // is held as a map and it is packed down as soon as the file leaves it
@@ -87,7 +86,6 @@ val addPattern = (builder: TransferTreeBuilder, origin: StopIdx, destination: St
     builder["open"][destination] = [node]
   else
     ending.push(node)
-  return null
 
 val addLine = (builder: TransferTreeBuilder, line: String): Null =>
   val shared = sharedStops(line)
@@ -95,25 +93,21 @@ val addLine = (builder: TransferTreeBuilder, line: String): Null =>
   val nodes = builder["nodes"]
 
   var node = if shared == 0 then NO_NODE else stack[shared - 1]
-  var depth = shared
-  range(1, line.lengthBytes(), CODE_WIDTH).for(at =>
+  range(1, line.lengthBytes(), CODE_WIDTH).for((at, i) =>
     node = nodes.add(builder.idOf(line, at), node)
-    if depth < stack.length() then
-      stack[depth] = node
+    if shared + i < stack.length() then
+      stack[shared + i] = node
     else
       stack.push(node)
-    depth = depth + 1
   )
 
   if builder["failure"] == null then
     builder.addPattern(nodes.stopAt(stack[0]), nodes.stopAt(node), node)
-  return null
 
 // A file ends with a blank line, and a line of nothing but its count names no pattern
 val readLine = (builder: TransferTreeBuilder, line: String): Null =>
   if line.lengthBytes() > 1 && builder["failure"] == null then
     builder.addLine(line)
-  return null
 
 val finish = (builder: TransferTreeBuilder): TransferTreeRepository | Error =>
   if builder["failure"] == null then

@@ -72,7 +72,5 @@ export val plan = (query: DepartAfterQuery, origins: StopID[], destinations: Sto
   if journeyLegs is Error then
     return journeyLegs
 
-  val journeys = journeyLegs.map(legs => getJourney(legs))
-
   // apply each filter to the results
-  return query["filters"].reduce(journeys, (rs, filter) => filter["apply"](rs))
+  return query["filters"].reduce(journeyLegs.map(getJourney), (rs, filter) => filter["apply"](rs))

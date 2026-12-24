@@ -1,10 +1,8 @@
 // Creates transfer patterns
-//
-// Differs from the original: a node of the pattern tree does not point at its parent, whose stop is
-// passed down instead, so that the tree holds no reference cycle.
 
-import { push } from "std/array"
-import { for, map, every, some } from "std/iter"
+import { for, map, filter, every, reduce, findMap, tryMap } from "std/iter"
+import { contains } from "std/array"
+import { entries } from "std/object"
 import { DateNumber, DayOfWeek } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { StopIdx } from "../gtfs/stop-table"
 import { InterchangeTimes } from "../gtfs/gtfs-loader"
@@ -16,8 +14,8 @@ import { TransferPatternNode, createTransferPatternNode } from "./transfer-patte
 
 export type TransferPatternFactory = { "patternRepository": TransferPatternRepository, "timetableLegRepository": TimetableLegRepository, "transferRepository": TransferRepository, "interchange": InterchangeTimes }
 
-// The patterns as a tree of stations, the children of each in the order they were first met
-type PatternTreeNode = { "stop": StopIdx, "children": PatternTreeNode[], "byStop": { StopIdx: PatternTreeNode } }
+// The patterns as a tree of stations: the stations that follow this one, each with its own tree
+type PatternTree = { StopIdx: PatternTree }
 
 export val createTransferPatternFactory = (patternRepository: TransferPatternRepository, timetableLegRepository: TimetableLegRepository, transferRepository: TransferRepository, interchange: InterchangeTimes): TransferPatternFactory =>
   {
@@ -27,72 +25,50 @@ export val createTransferPatternFactory = (patternRepository: TransferPatternRep
     "interchange": interchange
   }
 
-val treeNode = (stop: StopIdx): PatternTreeNode =>
-  {
-    "stop": stop,
-    "children": [],
-    "byStop": {}
-  }
-
-val childOf = (node: PatternTreeNode, stop: StopIdx): PatternTreeNode =>
-  val existing = node["byStop"][stop]
+val childOf = (tree: PatternTree, stop: StopIdx): PatternTree =>
+  val existing = tree[stop]
   if existing != null then
     return existing
 
-  val child = treeNode(stop)
-  node["byStop"][stop] = child
-  node["children"].push(child)
+  val child: PatternTree = {}
+  tree[stop] = child
   return child
 
 // A pattern changing at another destination is dropped because the pattern ending there is in the
 // same tree, so the journey is offered once rather than twice. Origins are not filtered this way:
 // each has its own tree and nothing joins them, so such a pattern would have no substitute.
 val doesNotContainAnotherDestination = (pattern: StopIdx[], destinations: StopIdx[]): Boolean =>
-  destinations.every(destination => !pattern.some(stop => stop == destination))
+  destinations.every(destination => !pattern.contains(destination))
 
-val getPatternNode = (factory: TransferPatternFactory, parent: StopIdx, node: PatternTreeNode, date: DateNumber, dow: DayOfWeek): TransferPatternNode =>
-  val timetableLegs = factory["timetableLegRepository"].getLegs(parent, node["stop"], date, dow)
-  val transfers = factory["transferRepository"].getTransfers(parent, node["stop"])
-  val children = node["children"].map(child => getPatternNode(factory, node["stop"], child, date, dow))
-
-  return createTransferPatternNode(timetableLegs, transfers, children, factory["interchange"][node["stop"]] ?? 0)
+val getPatternNodes = (factory: TransferPatternFactory, parent: StopIdx, tree: PatternTree, date: DateNumber, dow: DayOfWeek): TransferPatternNode[] =>
+  tree
+    .entries()
+    .map(([stop, children]) =>
+      createTransferPatternNode(
+        factory["timetableLegRepository"].getLegs(parent, stop, date, dow),
+        factory["transferRepository"].getTransfers(parent, stop),
+        factory.getPatternNodes(stop, children, date, dow),
+        factory["interchange"][stop] ?? 0
+      )
+    )
 
 val getTransferPatternForOrigin = (factory: TransferPatternFactory, origin: StopIdx, destinations: StopIdx[], date: DateNumber, dow: DayOfWeek): TransferPattern | Error =>
-  val tree = treeNode(origin)
-  var failure: Error | Null = null
-
-  destinations.for(destination =>
+  val tree: PatternTree = {}
+  val failure = destinations.findMap(destination =>
     // a pair with no pattern between them is not an error, there is just no journey to plan
     val patterns = factory["patternRepository"]["getPatterns"](origin, destination)
     if patterns is Error then
-      failure = patterns
-    else
-      patterns.for(patternStops =>
-        if doesNotContainAnotherDestination(patternStops, destinations) then
-          var node = tree
-          patternStops.for(stop => node = childOf(node, stop))
-          childOf(node, destination)
-      )
+      return patterns
+
+    patterns
+      .filter(pattern => pattern.doesNotContainAnotherDestination(destinations))
+      .for(pattern => [...pattern, destination].reduce(tree, childOf))
+    return null
   )
 
-  return failure ?? createTransferPattern(
-    origin,
-    tree["children"].map(child => factory.getPatternNode(origin, child, date, dow))
-  )
+  return failure ?? createTransferPattern(origin, factory.getPatternNodes(origin, tree, date, dow))
 
 // Create a transfer pattern for every origin. Each transfer pattern may arrive at a different
 // destination.
 export val getTransferPatterns = (factory: TransferPatternFactory, origins: StopIdx[], destinations: StopIdx[], date: DateNumber, dow: DayOfWeek): TransferPattern[] | Error =>
-  val patterns: TransferPattern[] = []
-  var failure: Error | Null = null
-
-  origins.for(origin =>
-    if failure == null then
-      val pattern = factory.getTransferPatternForOrigin(origin, destinations, date, dow)
-      if pattern is Error then
-        failure = pattern
-      else
-        patterns.push(pattern)
-  )
-
-  return failure ?? patterns
+  origins.tryMap(origin => factory.getTransferPatternForOrigin(origin, destinations, date, dow))

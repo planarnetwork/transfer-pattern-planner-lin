@@ -9,21 +9,19 @@
 // where the duplicates go.
 //
 // The output is gzip, there being no brotli in Lin's standard library. The inputs are read as
-// streams and dealt out a batch of lines at a time, so none of them is held whole.
+// streams, so none of them is held whole.
 
-import { push, length, sortBy } from "std/array"
-import { for, filter, map } from "std/iter"
-import { keys, entries } from "std/object"
-import { join, split, substringBytes } from "std/string"
+import { length } from "std/array"
+import { error } from "std/object"
+import { for, map, findMap } from "std/iter"
+import { join, substringBytes } from "std/string"
 import { join as joinPath } from "std/path"
-import { readFile, writeFile, appendFile, rm, stat } from "std/fs"
+import { writeFile, appendFile, rm, stat } from "std/fs"
 import { readStream, lines, writeStream, drain } from "std/stream"
 import { gunzip, gzip } from "std/compress"
 import { createFrontCoder, code } from "../pattern/format/front-coder"
 import { CODE_WIDTH, compressionFor, workFileName } from "../pattern/format/pattern-format"
-
-// How many lines are held before they are written to their buckets
-val BATCH = 1000000
+import { LineBuckets, createLineBuckets, addLine, close, sortedLines } from "./line-buckets"
 
 export type TransferPatternMerge = { "workDir": String }
 
@@ -40,124 +38,58 @@ export val createTransferPatternMerge = (workDir: String): TransferPatternMerge 
 val bucketFile = (merger: TransferPatternMerge, bucket: String): String =>
   joinPath([merger["workDir"], "patterns-${workFileName(bucket)}.txt"])
 
-// The lines held for each bucket, and the buckets that have a file already
-type Deal = { "lines": { String: String[] }, "held": Int32, "files": { String: Boolean }, "failure": Error | Null }
-
-// Lines are written a bucket at a time: writing them one at a time is far slower than the writing
-val flush = (merger: TransferPatternMerge, deal: Deal): Null =>
-  deal["lines"]
-    .keys()
-    .for(bucket =>
-      val text = "${(deal["lines"][bucket] ?? []).join("\n")}\n"
-      val file = merger.bucketFile(bucket)
-      val written = if deal["files"][bucket] == true then
-        appendFile(file, text)
-      else
-        writeFile(file, text)
-      deal["files"][bucket] = true
-      if written is Error then
-        deal["failure"] = written
-    )
-  deal["lines"] = {}
-  deal["held"] = 0
-  return null
-
-val dealLine = (merger: TransferPatternMerge, deal: Deal, line: String): Null =>
-  if line == "" then
-    return null
-
-  val bucket = line.substringBytes(0, CODE_WIDTH)
-  val bucketLines = deal["lines"][bucket]
-  if bucketLines == null then
-    deal["lines"][bucket] = [line]
-  else
-    bucketLines.push(line)
-
-  deal["held"] = deal["held"] + 1
-  if deal["held"] >= BATCH then
-    merger.flush(deal)
-  return null
-
 // Deal every line into the file for the station it starts from, and return those stations in
 // order, which is the order their patterns belong in.
 //
 // A bucket is the whole station rather than its first letter. Every line in it begins with that
 // station, so the buckets still concatenate in order.
-val dealOut = (merger: TransferPatternMerge, inputs: String[]): String[] | Error =>
-  val deal: Deal = {
-    "lines": {},
-    "held": 0,
-    "files": {},
-    "failure": null
-  }
-  inputs.for(input =>
-    if deal["failure"] == null then
-      val done = readStream(input)
-        .gunzip()
-        .lines()
-        .for(line => merger.dealLine(deal, line))
-      if done is Error then
-        deal["failure"] = done
+val dealOut = (buckets: LineBuckets, inputs: String[]): String[] | Error =>
+  val failure = inputs.findMap(input =>
+    readStream(input)
+      .gunzip()
+      .lines()
+      .for(line =>
+        if line != "" then
+          buckets.addLine(line.substringBytes(0, CODE_WIDTH), line)
+      )
   )
-  merger.flush(deal)
-
-  return deal["failure"] ?? deal["files"].keys().sortBy(bucket => bucket)
-
-// The distinct patterns dealt into a bucket, in the order they are written in
-val patternsIn = (merger: TransferPatternMerge, bucket: String): String[] | Error =>
-  val text = readFile(merger.bucketFile(bucket))
-  if text is Error then
-    return text
-
-  val patterns: { String: Boolean } = {}
-  text
-    .split("\n")
-    .for(line =>
-      if line != "" then
-        patterns[line] = true
-    )
-  return patterns.keys().sortBy(line => line)
+  return failure ?? buckets.close()
 
 // Write the patterns of each bucket, front coded, and return how many there are
-val writeBuckets = (merger: TransferPatternMerge, buckets: String[], plain: String): Int32 | Error =>
+val writeBuckets = (buckets: LineBuckets, names: String[], plain: String): Int32 | Error =>
+  val emptied = writeFile(plain, "")
+  if emptied is Error then
+    return emptied
+
   var total = 0
-  var failure: Error | Null = writeFile(plain, "")
-  buckets.for(bucket =>
-    if failure == null then
-      val patterns = merger.patternsIn(bucket)
-      if patterns is Error then
-        failure = patterns
-      else
-        total = total + patterns.length()
-        // a coder per bucket: the buckets are written in order, but each starts a run of its own
-        val coder = createFrontCoder()
-        val coded = patterns.map(line => coder.code(line))
-        failure = appendFile(plain, "${coded.join("\n")}\n")
+  val failure = names.findMap(name =>
+    val patterns = buckets.sortedLines(name)
+    if patterns is Error then
+      return patterns
+
+    total = total + patterns.length()
+    // a coder per bucket: the buckets are written in order, but each starts a run of its own
+    val coder = createFrontCoder()
+    return appendFile(plain, "${patterns.map(line => coder.code(line)).join("\n")}\n")
   )
   return failure ?? total
-
-val removeBuckets = (merger: TransferPatternMerge, buckets: String[]): Null =>
-  buckets.for(bucket =>
-    rm(merger.bucketFile(bucket), null)
-  )
 
 // Merge the given files into one, and return how many patterns it holds. The output has to be
 // named `.gz`.
 export val merge = (merger: TransferPatternMerge, inputs: String[], output: String): MergedPatterns | Error =>
   if compressionFor(output) != "gzip" then
-    return {
-      "type": "error",
-      "message": "Transfer patterns can only be written as gzip, so ${output} has to end .gz"
-    }
+    return error("Transfer patterns can only be written as gzip, so ${output} has to end .gz")
 
-  val buckets = merger.dealOut(inputs)
-  if buckets is Error then
-    return buckets
+  val buckets = createLineBuckets(bucket => merger.bucketFile(bucket))
+  val names = buckets.dealOut(inputs)
+  if names is Error then
+    return names
 
   val plain = joinPath([merger["workDir"], "patterns-merged.txt"])
-  val total = merger.writeBuckets(buckets, plain)
-  merger.removeBuckets(buckets)
+  val total = buckets.writeBuckets(names, plain)
+  names.for(name => rm(merger.bucketFile(name), null))
   if total is Error then
+    rm(plain, null)
     return total
 
   val written = drain(readStream(plain).gzip().writeStream(output))
@@ -166,6 +98,4 @@ export val merge = (merger: TransferPatternMerge, inputs: String[], output: Stri
     return written
 
   val size = stat(output)
-  return match size
-    is Error => size
-    else => { "patterns": total, "bytes": size["size"] }
+  return if size is Error then size else { "patterns": total, "bytes": size["size"] }

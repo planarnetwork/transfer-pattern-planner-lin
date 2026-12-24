@@ -9,28 +9,26 @@
 // `count` destinations in order, then `count + 1` offsets into the end nodes that follow, one per
 // destination and a last saying where they finish.
 
-import { push, length, slice, sortBy, arrayAllocateFilled } from "std/array"
-import { for, range, while } from "std/iter"
-import { keys } from "std/object"
+import { length, slice, sortBy, sum, arrayAllocateFilled } from "std/array"
+import { for, map, while } from "std/iter"
+import { entries } from "std/object"
 import { StopIdx } from "../../gtfs/stop-table"
 
 export type StationTransferTree = { "data": Int32[] }
 
 // The destinations are put in order so they can be searched
 export val createStationTransferTree = (patterns: { StopIdx: Int32[] }): StationTransferTree =>
-  val destinations = patterns.keys().sortBy(destination => destination)
-  val count = destinations.length()
-  var total = 0
-  destinations.for(destination => total = total + (patterns[destination] ?? []).length())
+  val ordered = patterns.entries().sortBy(([destination, _]) => destination)
+  val count = ordered.length()
+  val total = sum(ordered.map(([_, nodes]) => nodes.length()))
 
   val data: Int32[] = arrayAllocateFilled(2 + count * 2 + total, 0)
   val ends = 2 + count * 2
   data[0] = count
 
   var at = 0
-  range(0, count).for(i =>
-    val nodes = patterns[destinations[i]] ?? []
-    data[1 + i] = destinations[i]
+  ordered.for(([destination, nodes], i) =>
+    data[1 + i] = destination
     data[1 + count + i] = at
     nodes.for((node, j) => data[ends + at + j] = node)
     at = at + nodes.length()

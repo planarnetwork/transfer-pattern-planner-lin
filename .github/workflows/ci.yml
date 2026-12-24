@@ -14,7 +14,7 @@ jobs:
       - name: Install Lin
         run: |
           mkdir "$RUNNER_TEMP/lin"
-          curl -fsSL --retry 3 https://github.com/Lin-Language/Lin/releases/download/latest/lin-linux-x86_64.tar.gz | tar -xz -C "$RUNNER_TEMP/lin"
+          curl -fsSL --retry 3 https://github.com/Lin-Language/Lin/releases/download/v2.1.0/lin-linux-x86_64.tar.gz | tar -xz -C "$RUNNER_TEMP/lin"
           dirname "$(find "$RUNNER_TEMP/lin" -type f -name lin | head -1)" >> "$GITHUB_PATH"
       - run: lin --version
       - run: scripts/packages.sh install

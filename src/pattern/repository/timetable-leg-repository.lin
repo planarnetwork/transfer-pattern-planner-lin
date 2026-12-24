@@ -1,8 +1,9 @@
 // Provides access to the timetable legs by storing an index of every trip that runs between every
 // origin and destination station
 
-import { length, slice, sortBy, push } from "std/array"
-import { filter, map, range, for } from "std/iter"
+import { slice, sortBy } from "std/array"
+import { filter, map, findMap } from "std/iter"
+import { arrivalOf } from "../transfer-pattern-node"
 import { DateNumber, DayOfWeek, StopTime } from "../../../lin_modules/gtfs-lin/src/gtfs"
 import { runsOn } from "../../../lin_modules/gtfs-lin/src/service"
 import { StopIdx, StopTable, nameOf } from "../../gtfs/stop-table"
@@ -36,19 +37,18 @@ val getStopTimes = (trip: TripCalls, origin: StopIdx, destination: StopIdx): Sto
   val stations = trip["stations"]
   val calls = trip["calls"]
   var boarded: Int32 | Null = null
-  var found: StopTime[] | Null = null
 
-  range(0, stations.length()).for(i =>
-    if found == null then
-      if stations[i] == origin && calls[i]["pickUp"] then
-        boarded = i
-      else
-        val from = boarded
-        if from != null && stations[i] == destination && calls[i]["dropOff"] then
-          found = calls.slice(from, i + 1)
-  )
+  return calls.findMap((call, i) =>
+    if stations[i] == origin && call["pickUp"] then
+      boarded = i
+      return null
 
-  return found ?? []
+    val from = boarded
+    return if from != null && stations[i] == destination && call["dropOff"] then
+      calls.slice(from, i + 1)
+    else
+      null
+  ) ?? []
 
 // A leg is a result, so this is where the stations it runs between are named again. They are named
 // once, when the leg is made, rather than every time a journey is built from it.
@@ -68,7 +68,7 @@ val findLegs = (repository: TimetableLegRepository, origin: StopIdx, destination
   return trips
     .filter(trip => runsOn(trip["trip"]["service"], date, dow))
     .map(trip => repository.tripToLeg(trip, origin, destination))
-    .sortBy(leg => leg["stopTimes"][leg["stopTimes"].length() - 1]["arrivalTime"])
+    .sortBy(arrivalOf)
 
 // Extract legs for every trip that runs between the origin and destination station on the given
 // date. Results are ordered by arrival time.
