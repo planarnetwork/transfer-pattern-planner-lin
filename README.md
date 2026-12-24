@@ -15,7 +15,7 @@ In addition to the algorithm described in the paper this implementation:
 
 ## Usage
 
-It will work with any well formed GTFS data set whose station codes are three characters.
+Needs Lin 2.1.0 or later. It will work with any well formed GTFS data set whose station codes are three characters.
 
 Add the package to `lin-package.json` and run `scripts/packages.sh install`, then import the modules from `lin_modules/transfer-pattern-planner-lin/src`.
 

@@ -89,6 +89,7 @@ export val merge = (merger: TransferPatternMerge, inputs: String[], output: Stri
   val total = buckets.writeBuckets(names, plain)
   names.for(name => rm(merger.bucketFile(name), null))
   if total is Error then
+    rm(plain, null)
     return total
 
   val written = drain(readStream(plain).gzip().writeStream(output))
