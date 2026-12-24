@@ -1,0 +1,22 @@
+// Use the transfer pattern factory to create a number of transfer patterns that return journeys
+
+import { flatMap } from "std/iter"
+import { keys } from "std/object"
+import { DateNumber, DayOfWeek } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { StopIdx } from "../gtfs/stop-table"
+import { TransferPatternFactory, getTransferPatterns } from "./transfer-pattern-factory"
+import { OriginDepartureTimes, getJourneys } from "./transfer-pattern"
+import { JourneyLegs } from "./transfer-pattern-node"
+
+export type TransferPatternPlanner = { "transferPatternFactory": TransferPatternFactory }
+
+export val createTransferPatternPlanner = (factory: TransferPatternFactory): TransferPatternPlanner =>
+  { "transferPatternFactory": factory }
+
+export val plan = (planner: TransferPatternPlanner, originTimes: OriginDepartureTimes, destinations: StopIdx[], date: DateNumber, dow: DayOfWeek): JourneyLegs[] | Error =>
+  val origins = keys(originTimes)
+  val patterns = planner["transferPatternFactory"].getTransferPatterns(origins, destinations, date, dow)
+
+  return match patterns
+    is Error => patterns
+    else => patterns.flatMap(pattern => pattern.getJourneys(originTimes))

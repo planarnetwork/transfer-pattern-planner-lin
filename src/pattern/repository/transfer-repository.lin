@@ -1,0 +1,14 @@
+// Provides access to transfers
+
+import { StopIdx } from "../../gtfs/stop-table"
+import { TransferIndex } from "../../gtfs/gtfs-loader"
+import { Transfer } from "../../journey/journey"
+
+export type TransferRepository = { "index": TransferIndex }
+
+export val createTransferRepository = (index: TransferIndex): TransferRepository =>
+  { "index": index }
+
+// Return all transfers between the given origin and destination
+export val getTransfers = (repository: TransferRepository, origin: StopIdx, destination: StopIdx): Transfer[] =>
+  repository["index"][origin][destination] ?? []

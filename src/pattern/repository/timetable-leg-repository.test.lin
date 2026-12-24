@@ -1,0 +1,94 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { for, map, range } from "std/iter"
+import { at, st, calls, stopsFor } from "../../../test/unit/util"
+import { TripCalls, TripIndex } from "../../gtfs/gtfs-loader"
+import { TimetableLegRepository, createTimetableLegRepository, getLegs } from "./timetable-leg-repository"
+
+val tripIndex = (trips: TripCalls[]): TripIndex =>
+  val index: TripIndex = {}
+  trips.for(trip =>
+    val count = trip["calls"].length()
+    range(0, count - 1).for(i =>
+      range(i + 1, count).for(j => index[trip["stations"][i]][trip["stations"][j]] = [])
+    )
+  )
+  trips.for(trip =>
+    val count = trip["calls"].length()
+    range(0, count - 1).for(i =>
+      range(i + 1, count).for(j =>
+        val between = index[trip["stations"][i]][trip["stations"][j]] ?? []
+        if between.length() == 0 || between[between.length() - 1]["number"] != trip["number"] then
+          index[trip["stations"][i]][trip["stations"][j]] = [...between, trip]
+      )
+    )
+  )
+  return index
+
+// The origin, destination and departure times of the legs from one station to another
+val legs = (trips: String[][], times: Int32[][], origin: String, destination: String): String[] =>
+  val stops = stopsFor([])
+  val built = trips.map((stations, t) =>
+    calls(stops, stations.map((station, i) => st(station, times[t][i])), t)
+  )
+  val repository = createTimetableLegRepository(tripIndex(built), stops)
+
+  return repository
+    .getLegs(at(stops, origin), at(stops, destination), 20260908, 2)
+    .map(leg =>
+      val departures = leg["stopTimes"].map(call => "${call["stop"]}@${call["departureTime"]}")
+      return "${leg["origin"]}-${leg["destination"]} ${departures}"
+    )
+
+val abcd = ["A", "B", "C", "D"]
+
+val platforms = (): String[] =>
+  val stops = stopsFor(["A", "B"])
+  val t = calls(stops, [
+    st("A1", 1000),
+    st("B2", 1005)
+  ])
+  val renamed: TripCalls = { ...t, "stations": [at(stops, "A"), at(stops, "B")] }
+  val repository = createTimetableLegRepository(tripIndex([renamed]), stops)
+  return repository
+    .getLegs(at(stops, "A"), at(stops, "B"), 20260908, 2)
+    .map(leg =>
+      val used = leg["stopTimes"].map(call => call["stop"])
+      return "${leg["origin"]}-${leg["destination"]} ${used}"
+    )
+
+run(suite("TimetableLegRepository", [
+  test("returns legs between a given origin and destination", () =>
+    [
+      expect(legs([abcd], [[1000, 1005, 1010, 1015]], "B", "C")).toBe(["B-C [\"B@1005\", \"C@1010\"]"])
+    ]
+  ),
+
+  test("sorts results by arrival time", () =>
+    [
+      expect(legs(
+        [abcd, abcd],
+        [[1010, 1015, 1020, 1025], [1000, 1005, 1010, 1015]],
+        "B",
+        "C"
+      )).toBe([
+        "B-C [\"B@1005\", \"C@1010\"]",
+        "B-C [\"B@1015\", \"C@1020\"]"
+      ])
+    ]
+  ),
+
+  test("boards a trip that loops at its last call at the origin before the destination", () =>
+    [
+      expect(
+        legs([["A", "B", "C", "A", "D"]], [[1000, 1010, 1020, 1030, 1040]], "A", "D")
+      ).toBe([
+        "A-D [\"A@1030\", \"D@1040\"]"
+      ])
+    ]
+  ),
+
+  test("keeps the platform of each call in the leg's stop times", () =>
+    [expect(platforms()).toBe(["A-B [\"A1\", \"B2\"]"])]
+  )
+]))

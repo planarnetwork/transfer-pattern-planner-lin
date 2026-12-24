@@ -3,6 +3,10 @@ import { collect } from "std/stream"
 import { gzip } from "std/compress"
 import { utf8Bytes } from "std/encoding"
 import { StopID, StopIdx, StopTable, createStopTable, intern, indexOfStop, nameOf } from "../../src/gtfs/stop-table"
+import { Duration, NO_END_TIME, StopTime, Time, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { ServiceCalendar, newService } from "../../lin_modules/gtfs-lin/src/service"
+import { TripCalls } from "../../src/gtfs/gtfs-loader"
+import { TimetableLeg, Transfer } from "../../src/journey/journey"
 
 // A stop table with the given stations numbered in the order they are given
 export val stopsFor = (codes: StopID[]): StopTable =>
@@ -21,3 +25,70 @@ export val named = (stops: StopTable, patterns: StopIdx[][]): StopID[][] =>
 // A text as the bytes of a gzip file
 export val gzipped = (text: String): UInt8[] | Error =>
   repeat(utf8Bytes(text), 1).gzip().collect()
+
+// A call at a stop, arriving and departing at the same time
+export val st = (stop: StopID, time: Time): StopTime =>
+  {
+    "stop": stop,
+    "pickUp": true,
+    "dropOff": true,
+    "departureTime": time,
+    "arrivalTime": time
+  }
+
+// A calendar that says yes to every date the specs plan for
+export val everyDay: ServiceCalendar = newService(
+  0,
+  99999999,
+  [
+    true,
+    true,
+    true,
+    true,
+    true,
+    true,
+    true
+  ],
+  {}
+)
+
+// A trip with the given calls that runs every day
+export val trip = (stopTimes: StopTime[]): Trip =>
+  {
+    "tripId": "1",
+    "serviceId": "1",
+    "service": everyDay,
+    "stopTimes": stopTimes
+  }
+
+// A timetable leg between two stops, calling at both and nowhere else
+export val tt = (origin: StopID, destination: StopID, departureTime: Time, arrivalTime: Time): TimetableLeg =>
+  val stopTimes = [
+    st(origin, departureTime),
+    st(destination, arrivalTime)
+  ]
+  return {
+    "origin": origin,
+    "destination": destination,
+    "stopTimes": stopTimes,
+    "trip": trip(stopTimes)
+  }
+
+// A footpath, available all day unless a time window is given
+export val tr = (origin: StopID, destination: StopID, duration: Duration, startTime: Time = 0, endTime: Time = NO_END_TIME): Transfer =>
+  {
+    "origin": origin,
+    "destination": destination,
+    "duration": duration,
+    "startTime": startTime,
+    "endTime": endTime
+  }
+
+// A trip as the index holds it, with every call usable and each stop its own station
+export val calls = (stops: StopTable, stopTimes: StopTime[], number: Int32 = 0): TripCalls =>
+  {
+    "trip": trip(stopTimes),
+    "calls": stopTimes,
+    "stations": stopTimes.map(call => stops.intern(call["stop"])),
+    "number": number
+  }

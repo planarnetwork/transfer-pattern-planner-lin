@@ -1,0 +1,4 @@
+import { Journey } from "../journey/journey"
+
+// Filter a number journeys
+export type JourneyFilter = { "apply": (Journey[]) => Journey[] }

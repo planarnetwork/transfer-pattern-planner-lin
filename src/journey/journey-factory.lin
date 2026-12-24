@@ -1,0 +1,43 @@
+// Creates journeys from an array of legs.
+
+import { length, slice, findIndex, findLastIndex } from "std/array"
+import { reduce } from "std/iter"
+import { Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { AnyLeg, Journey, Transfer, isTransfer } from "./journey"
+
+val walking = (legs: AnyLeg[]): Duration =>
+  legs.reduce(0, (total: Int32, leg: AnyLeg) =>
+    match leg
+      is Transfer => total + leg["duration"]
+      else => total
+  )
+
+val getDepartureTime = (legs: AnyLeg[]): Time =>
+  val first = legs.findIndex((leg, _) => !isTransfer(leg))
+  if first == -1 then
+    return 0
+
+  val leg = legs[first]
+  return match leg
+    is Transfer => 0
+    else => leg["stopTimes"][0]["departureTime"] - walking(legs.slice(0, first))
+
+val getArrivalTime = (legs: AnyLeg[]): Time =>
+  val last = legs.findLastIndex((leg, _) => !isTransfer(leg))
+  if last == -1 then
+    return 0
+
+  val leg = legs[last]
+  return match leg
+    is Transfer => 0
+    else => leg["stopTimes"][leg["stopTimes"].length() - 1]["arrivalTime"] + walking(legs.slice(last + 1, legs.length()))
+
+// Take the given legs and calculate the journey origin, destination, departureTime and arrivalTime
+export val getJourney = (legs: AnyLeg[]): Journey =>
+  {
+    "origin": legs[0]["origin"],
+    "destination": legs[legs.length() - 1]["destination"],
+    "arrivalTime": getArrivalTime(legs),
+    "departureTime": getDepartureTime(legs),
+    "legs": legs
+  }

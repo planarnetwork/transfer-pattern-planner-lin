@@ -1,0 +1,200 @@
+// Writes a file per station, holding every pattern that touches it.
+//
+// The merged file holds a pattern once, under whichever of its two ends sorts first, which is fine
+// to read from end to end and poor to read a station at a time: a query from a station late in the
+// alphabet would have to fetch a file per destination rather than one. Here a pattern is written
+// to both of its ends, so a query only ever needs the stations it departs from.
+//
+// That doubles what is stored, which matters when the whole of it is loaded and does not when a
+// station is.
+//
+// The files are gzip, there being no brotli in Lin's standard library. The lines are dealt into
+// the station files a batch at a time, as in TransferPatternMerge.
+
+import { push, length, sortBy, reverse } from "std/array"
+import { for, filter, map } from "std/iter"
+import { keys } from "std/object"
+import { join, split, endsWith } from "std/string"
+import { join as joinPath, basename } from "std/path"
+import { readFile, writeFile, writeFileBytes, appendFile, rm, ls, mkdir } from "std/fs"
+import { collect } from "std/stream"
+import { repeat } from "std/iter"
+import { gzip } from "std/compress"
+import { utf8Bytes } from "std/encoding"
+import { createFrontCoder, code } from "../pattern/format/front-coder"
+import { compressionFor, workFileName } from "../pattern/format/pattern-format"
+import { PatternPath, readPath } from "../pattern/format/pattern-reader"
+
+// How many lines are held before they are written to their station files
+val BATCH = 1000000
+
+export type StationPatternFiles = { "workDir": String, "extension": String }
+
+export type WrittenFiles = {
+  // How many stations were written
+  "stations": Int32,
+  // How large they are together
+  "bytes": Int64
+}
+
+export val createStationPatternFiles = (workDir: String, extension: String = ".gz"): StationPatternFiles =>
+  { "workDir": workDir, "extension": extension }
+
+val stationFile = (files: StationPatternFiles, station: String): String =>
+  joinPath([files["workDir"], "station-${workFileName(station)}.txt"])
+
+// The lines held for each station, the stations that have a file already and the line last read,
+// which the next one is coded against
+type Deal = { "lines": { String: String[] }, "held": Int32, "files": { String: Boolean }, "previous": PatternPath, "failure": Error | Null }
+
+val newDeal = (): Deal =>
+  {
+    "lines": {},
+    "held": 0,
+    "files": {},
+    "previous": [],
+    "failure": null
+  }
+
+val flush = (files: StationPatternFiles, deal: Deal): Null =>
+  deal["lines"]
+    .keys()
+    .for(station =>
+      val text = "${(deal["lines"][station] ?? []).join("\n")}\n"
+      val file = files.stationFile(station)
+      val written = if deal["files"][station] == true then
+        appendFile(file, text)
+      else
+        writeFile(file, text)
+      deal["files"][station] = true
+      if written is Error then
+        deal["failure"] = written
+    )
+  deal["lines"] = {}
+  deal["held"] = 0
+  return null
+
+val append = (files: StationPatternFiles, deal: Deal, station: String, line: String): Null =>
+  val stationLines = deal["lines"][station]
+  if stationLines == null then
+    deal["lines"][station] = [line]
+  else
+    stationLines.push(line)
+
+  deal["held"] = deal["held"] + 1
+  if deal["held"] >= BATCH then
+    files.flush(deal)
+  return null
+
+// Put a pattern under both of the stations it runs between, the second one turned round so that
+// every line of a station's file begins with it
+val dealLine = (files: StationPatternFiles, deal: Deal, line: String): Null =>
+  if line == "" then
+    return null
+
+  val stops = readPath(deal["previous"], line)
+  deal["previous"] = stops
+  val reversed = stops.reverse()
+
+  files.append(deal, stops[0], stops.join(""))
+  files.append(deal, reversed[0], reversed.join(""))
+
+// One station's patterns, in order and front coded as the merged file is, so the same reader makes
+// sense of either. Returns the size of the file written.
+val writeStation = (files: StationPatternFiles, station: String, directory: String): Int32 | Error =>
+  val text = readFile(files.stationFile(station))
+  if text is Error then
+    return text
+
+  val seen: { String: Boolean } = {}
+  text
+    .split("\n")
+    .for(line =>
+      if line != "" then
+        seen[line] = true
+    )
+
+  val coder = createFrontCoder()
+  val coded = seen
+    .keys()
+    .sortBy(line => line)
+    .map(line => coder.code(line))
+    .join("\n")
+  val compressed = repeat(utf8Bytes("${coded}\n"), 1).gzip().collect()
+  if compressed is Error then
+    return compressed
+
+  val written = writeFileBytes(joinPath([directory, "${station}${files["extension"]}"]), compressed)
+  return if written is Error then written else compressed.length()
+
+// Take out the stations this run did not write. A directory holding the release before it would
+// otherwise keep serving a station the feed has since dropped, as though it were still current.
+val removeWithdrawn = (files: StationPatternFiles, directory: String, stations: String[]): Null | Error =>
+  val written: { String: Boolean } = {}
+  stations.for(station => written["${station}${files["extension"]}"] = true)
+
+  val found = ls(directory, null)
+  if found is Error then
+    return found
+
+  found
+    .map(file => basename(file))
+    .filter(file => file.endsWith(files["extension"]) && written[file] != true)
+    .for(file => rm(joinPath([directory, file]), null))
+
+val prepare = (files: StationPatternFiles, directory: String): Null | Error =>
+  if compressionFor(files["extension"]) != "gzip" then
+    return {
+      "type": "error",
+      "message": "Transfer patterns can only be written as gzip, so station files have to end .gz"
+    }
+
+  return mkdir(directory, { "parents": true })
+
+// Write the station files of the lines dealt, and tidy up
+val finish = (files: StationPatternFiles, deal: Deal, directory: String): WrittenFiles | Error =>
+  files.flush(deal)
+  if deal["failure"] != null then
+    return deal["failure"]
+
+  val stations = deal["files"].keys().sortBy(station => station)
+  var bytes: Int64 = 0
+  var failure: Error | Null = null
+  stations.for(station =>
+    if failure == null then
+      val size = files.writeStation(station, directory)
+      if size is Error then
+        failure = size
+      else
+        bytes = bytes + size
+    rm(files.stationFile(station), null)
+  )
+  if failure != null then
+    return failure
+
+  val removed = files.removeWithdrawn(directory, stations)
+  return if removed is Error then
+    removed
+  else
+    { "stations": stations.length(), "bytes": bytes }
+
+export val write = (files: StationPatternFiles, lines: String[], directory: String): WrittenFiles | Error =>
+  val prepared = files.prepare(directory)
+  if prepared is Error then
+    return prepared
+
+  val deal = newDeal()
+  lines.for(line => files.dealLine(deal, line))
+  return files.finish(deal, directory)
+
+export val write = (files: StationPatternFiles, lines: Stream<String>, directory: String): WrittenFiles | Error =>
+  val prepared = files.prepare(directory)
+  if prepared is Error then
+    return prepared
+
+  val deal = newDeal()
+  val read = lines.for(line => files.dealLine(deal, line))
+  if read is Error then
+    return read
+
+  return files.finish(deal, directory)

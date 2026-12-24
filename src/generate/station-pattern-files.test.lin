@@ -1,0 +1,111 @@
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { sortBy, length } from "std/array"
+import { map, for } from "std/iter"
+import { join } from "std/string"
+import { join as joinPath, basename } from "std/path"
+import { tempDir, ls, rm, writeFile } from "std/fs"
+import { readStream, lines, collect } from "std/stream"
+import { gunzip } from "std/compress"
+import { createStationPatternFiles, write, WrittenFiles } from "./station-pattern-files"
+import { readPaths } from "../pattern/format/pattern-reader"
+
+val temp = (): String =>
+  val dir = tempDir()
+  return if dir is Error then "" else dir
+
+// The lines of one station's file
+val linesIn = (directory: String, station: String): String[] =>
+  val found = readStream(joinPath([directory, "${station}.gz"]))
+    .gunzip()
+    .lines()
+    .collect()
+  return if found is Error then [found["message"]] else found
+
+// The patterns of one station's file, as the stations each calls at
+val patternsIn = (directory: String, station: String): String[] =>
+  readPaths(linesIn(directory, station)).map(path => path.join(""))
+
+val filesIn = (directory: String): String[] =>
+  val found = ls(directory, null)
+  return if found is Error then
+    [found["message"]]
+  else
+    found.map(file => basename(file)).sortBy(file => file)
+
+val written = (patterns: String[], out: String = temp()): String =>
+  createStationPatternFiles(temp()).write(patterns, out)
+  return out
+
+val replacing = (stale: String): String[] =>
+  val out = temp()
+  // as though a release before this one had written it
+  writeFile(joinPath([out, stale]), "stale")
+  return filesIn(written(["0LSTCBGNRW"], out))
+
+val report = (): [Int32, Boolean] =>
+  val result = createStationPatternFiles(temp()).write(["0LSTCBGNRW"], temp())
+  return if result is Error then
+    [0, false]
+  else
+    [result["stations"], result["bytes"] > 0]
+
+val leftBehind = (): String[] =>
+  val work = temp()
+  createStationPatternFiles(work).write(["0LSTCBGNRW"], temp())
+  return filesIn(work)
+
+val brotli = (): String =>
+  val result = createStationPatternFiles(temp(), ".br").write(["0LSTCBGNRW"], temp())
+  return if result is Error then result["message"] else ""
+
+run(suite("StationPatternFiles", [
+  test("writes a pattern to the files of both stations it runs between", () =>
+    val out = written(["0LSTCBGNRW"])
+    return [
+      expect(patternsIn(out, "LST")).toBe(["LSTCBGNRW"]),
+      expect(patternsIn(out, "NRW")).toBe(["NRWCBGLST"])
+    ]
+  ),
+
+  test("does not write a file for a station a pattern only passes through", () =>
+    [expect(filesIn(written(["0LSTCBGNRW"]))).toBe(["LST.gz", "NRW.gz"])]
+  ),
+
+  test("puts every pattern of a station in its file, whichever end it was written under", () =>
+    [
+      expect(patternsIn(written(["0EDBLST", "0LSTNRW"]), "LST")).toBe(["LSTEDB", "LSTNRW"])
+    ]
+  ),
+
+  test("orders a station's patterns so they can be front coded", () =>
+    [
+      expect(patternsIn(written(["0LSTNRW", "1CBGNRW", "0EDBLST"]), "LST")).toBe(["LSTCBGNRW", "LSTEDB", "LSTNRW"])
+    ]
+  ),
+
+  test("writes a pattern found under both ends only once", () =>
+    [
+      expect(patternsIn(written(["0LSTNRW", "0LSTNRW"]), "LST")).toBe(["LSTNRW"])
+    ]
+  ),
+
+  test("reports what it wrote", () => [expect(report()).toBe([2, true])]),
+
+  test("takes out a station the feed no longer serves", () =>
+    [expect(replacing("EDB.gz")).toBe(["LST.gz", "NRW.gz"])]
+  ),
+
+  test("leaves anything that is not a station file alone", () =>
+    [expect(replacing("README.md")).toBe(["LST.gz", "NRW.gz", "README.md"])]
+  ),
+
+  test("front codes a station's file", () =>
+    [expect(linesIn(written(["0LSTCBGNRW"]), "LST")).toBe(["0LSTCBGNRW"])]
+  ),
+
+  test("refuses to write brotli", () =>
+    [expect(brotli()).toSatisfy(message => message != "")]
+  ),
+
+  test("clears up after itself", () => [expect(leftBehind()).toBe([])])
+]))

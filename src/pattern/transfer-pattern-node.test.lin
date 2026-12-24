@@ -1,0 +1,78 @@
+import { expect, toBe, toBeNull, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { tr, tt } from "../../test/unit/util"
+import { createTransferPatternNode, findTransfer, getJourneys } from "./transfer-pattern-node"
+import { AnyLeg } from "../journey/journey"
+
+val timetable1 = tt("A", "B", 1000, 1015)
+val timetable2 = tt("B", "C", 1015, 1030)
+val timetable3 = tt("B", "C", 1025, 1035)
+val timetable4 = tt("C", "D", 1030, 1040)
+
+val transfer1 = tr("B", "C", 10)
+
+val first: AnyLeg[] = [timetable1]
+
+run(suite("TransferPatternNode", [
+  test("finds a timetable leg", () =>
+    val node = createTransferPatternNode([timetable2, timetable3], [], [], 0)
+    val journeys = node.getJourneys(first, 1015)
+    return [expect(journeys[0]).toBe([timetable1, timetable2])]
+  ),
+
+  test("applies interchange time", () =>
+    val child = createTransferPatternNode([timetable2, timetable3], [], [], 1)
+    val node = createTransferPatternNode([timetable1], [], [child], 1)
+    val journeys = node.getJourneys([], 0)
+    return [expect(journeys[0]).toBe([timetable1, timetable3])]
+  ),
+
+  test("finds a transfer", () =>
+    val node = createTransferPatternNode([], [transfer1], [], 0)
+    val journeys = node.getJourneys(first, 1015)
+    return [expect(journeys[0]).toBe([timetable1, transfer1])]
+  ),
+
+  test("walks where the next timetable leg arrives later than walking would", () =>
+    val node = createTransferPatternNode([tt("B", "C", 2300, 2310)], [transfer1], [], 0)
+    val journeys = node.getJourneys(first, 1015)
+    return [expect(journeys[0]).toBe([timetable1, transfer1])]
+  ),
+
+  test("takes the timetable leg where it arrives before walking would", () =>
+    val node = createTransferPatternNode([timetable2], [tr("B", "C", 30)], [], 0)
+    val journeys = node.getJourneys(first, 1015)
+    return [expect(journeys[0]).toBe([timetable1, timetable2])]
+  ),
+
+  test("returns a footpath that has not opened yet when it later does", () =>
+    val transfer = tr("B", "C", 10, 1000, 1200)
+    val node = createTransferPatternNode([], [transfer], [], 0)
+    return [
+      expect(node.findTransfer(900)).toBeNull(),
+      expect(node.findTransfer(1100)).toBe(transfer)
+    ]
+  ),
+
+  test("returns a footpath whose window opens after one that has already been used", () =>
+    val later = tr("B", "C", 10, 1000, 1200)
+    val earlier = tr("B", "C", 15, 600, 900)
+    val node = createTransferPatternNode([], [later, earlier], [], 0)
+    return [
+      expect(node.findTransfer(700)).toBe(earlier),
+      expect(node.findTransfer(1100)).toBe(later)
+    ]
+  ),
+
+  test("does not return a footpath whose window has closed", () =>
+    val node = createTransferPatternNode([], [tr("B", "C", 10, 600, 900)], [], 0)
+    return [expect(node.findTransfer(1000)).toBeNull()]
+  ),
+
+  test("asks child nodes to complete the journey", () =>
+    val child = createTransferPatternNode([timetable4], [], [], 0)
+    val node = createTransferPatternNode([timetable2, timetable3], [], [child], 0)
+    val journeys = node.getJourneys(first, 1015)
+    return [expect(journeys[0]).toBe([timetable1, timetable2, timetable4])]
+  )
+]))

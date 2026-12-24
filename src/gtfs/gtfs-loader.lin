@@ -1,0 +1,156 @@
+// Puts a feed into the terms this planner works in.
+//
+// Reading the feed is gtfs-lin's job, and `normalise` puts what it read into the terms a journey
+// planner needs: stops resolved to the station they belong to, footpaths and interchange times
+// defined at those stations, the calls a passenger can actually use picked out of each trip, and a
+// trip added for each coupling so that staying on a vehicle that carries on as another service is
+// planned as one trip rather than a change.
+//
+// What is left here is turning that into the indexes a transfer pattern is read against: a pattern
+// names the stations a journey calls at, so the question asked of the timetable is always "what runs
+// between these two stations", and that is answered by indexing every pair of stations a trip can be
+// boarded and alighted between. The stations are numbered as they are met, so those questions are
+// asked in indexes rather than in codes.
+
+import { push, length } from "std/array"
+import { for, map, range } from "std/iter"
+import { keys } from "std/object"
+import { Interchange, StopID, StopIndex, StopTime, Time, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed, loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { normalise } from "../../lin_modules/gtfs-lin/src/normalise"
+import { Transfer } from "../journey/journey"
+import { StopIdx, StopTable, intern } from "./stop-table"
+
+// A trip as the planner reads it: the calls a passenger can use, and the station each one is at.
+//
+// The feed's stop times are not rewritten, so a trip keeps the stopping pattern it was published
+// with, passing points and all. One of these is made per trip and shared by every entry of the
+// index that names it.
+export type TripCalls = {
+  "trip": Trip,
+  // the calls a passenger can board or alight at, in order
+  "calls": StopTime[],
+  // the station of each call, parallel to `calls`
+  "stations": StopIdx[],
+  // where the trip comes in the feed, which tells two entries of one trip apart from two trips
+  "number": Int32
+}
+
+// Trips indexed by the origin and destination station they can be used between
+export type TripIndex = { StopIdx: { StopIdx: TripCalls[] } }
+
+// Transfers indexed by origin and destination station
+export type TransferIndex = { StopIdx: { StopIdx: Transfer[] } }
+
+// Interchange time at each station, in seconds
+export type InterchangeTimes = { StopIdx: Time }
+
+// Contents of the GTFS zip file
+export type GtfsData = {
+  "trips": TripIndex,
+  "transfers": TransferIndex,
+  "interchange": InterchangeTimes,
+  // the stations everything below a query is asked in, shared with the transfer patterns
+  "stops": StopTable,
+  // the feed's stops, as it gave them, which may identify individual platforms
+  "feedStops": StopIndex,
+  // feed stop id to the station it belongs to, which is what journeys are planned between
+  "stations": { StopID: StopID }
+}
+
+val addTrip = (index: TripIndex, origin: StopIdx, destination: StopIdx, trip: TripCalls): Null =>
+  val trips = index[origin][destination]
+  if trips == null then
+    index[origin][destination] = [trip]
+  else if trips[trips.length() - 1]["number"] != trip["number"] then
+    trips.push(trip)
+  return null
+
+// Index every trip under each pair of stations it can be boarded and alighted between, obeying the
+// pick up and set down markers of its calls.
+val indexTripsByLeg = (trips: Trip[], calls: StopTime[][], stations: { StopID: StopID }, stops: StopTable): TripIndex =>
+  val index: TripIndex = {}
+
+  trips.for((trip, number) =>
+    val tripCalls = calls[number]
+    val at = tripCalls.map(call => stops.intern(stations[call["stop"]] ?? call["stop"]))
+    val entry: TripCalls = {
+      "trip": trip,
+      "calls": tripCalls,
+      "stations": at,
+      "number": number
+    }
+    val count = tripCalls.length()
+
+    range(0, count - 1).for(i =>
+      if tripCalls[i]["pickUp"] then
+        range(i + 1, count).for(j =>
+          // two calls at one station are a stop and a start, not a journey between places
+          if tripCalls[j]["dropOff"] && at[i] != at[j] then
+            index.addTrip(at[i], at[j], entry)
+        )
+    )
+  )
+
+  return index
+
+// `normalise` returns footpaths as a flat list, the planner asks for them by origin and destination.
+val indexTransfersByDestination = (transfers: Transfer[], stops: StopTable): TransferIndex =>
+  val index: TransferIndex = {}
+
+  transfers.for(transfer =>
+    val origin = stops.intern(transfer["origin"])
+    val destination = stops.intern(transfer["destination"])
+    val between = index[origin][destination]
+    if between == null then
+      index[origin][destination] = [transfer]
+    else
+      between.push(transfer)
+  )
+
+  return index
+
+// The interchange time at each station, by index. Read with a default, since a station the feed gave
+// no time for interchanges in no time, and one the patterns named first may not be in here at all.
+val indexInterchange = (interchange: Interchange, stops: StopTable): InterchangeTimes =>
+  val times: InterchangeTimes = {}
+
+  keys(interchange).for(station => times[stops.intern(station)] = interchange[station] ?? 0)
+
+  return times
+
+// Puts a feed into the terms this planner works in. The stop table is shared with the transfer
+// patterns, so that the two speak of a station the same way. It is added to as the feed is read.
+export val toGtfsData = (feed: GTFSFeed, stops: StopTable): GtfsData | Error =>
+  val input = normalise(feed)
+  if input is Error then
+    return input
+
+  val trips = indexTripsByLeg(input["trips"], input["calls"], input["stations"], stops)
+  val transfers = indexTransfersByDestination(input["transfers"], stops)
+
+  return {
+    "trips": trips,
+    "transfers": transfers,
+    "interchange": indexInterchange(input["interchange"], stops),
+    "stops": stops,
+    "feedStops": feed["stops"],
+    "stations": input["stations"]
+  }
+
+// Returns trips, transfers, interchange time and calendars from a GTFS zip, named by its path or
+// given as its bytes. The stop table is shared with the transfer patterns, so that the two speak of
+// a station the same way.
+export val loadGtfs = (path: String, stops: StopTable): GtfsData | Error =>
+  val feed = loadGTFS(path)
+  if feed is Error then
+    return feed
+
+  return toGtfsData(feed, stops)
+
+export val loadGtfs = (bytes: UInt8[], stops: StopTable): GtfsData | Error =>
+  val feed = loadGTFS(bytes)
+  if feed is Error then
+    return feed
+
+  return toGtfsData(feed, stops)

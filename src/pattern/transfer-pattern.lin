@@ -1,0 +1,59 @@
+// The root of a series of TransferPatternNodes. Represents an abstract path between two stops.
+//
+// A pattern flattened back out of the TransferTreeRepository, for one query. TransferPath would say
+// it better.
+
+import { length } from "std/array"
+import { filter, flatMap, map } from "std/iter"
+import { Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { StopIdx } from "../gtfs/stop-table"
+import { AnyLeg, TimetableLeg, Transfer } from "../journey/journey"
+import { TransferPatternNode, JourneyLegs, arrivalOf, findTransfer, getJourneys } from "./transfer-pattern-node"
+
+// Departure time for each origin
+export type OriginDepartureTimes = { StopIdx: Time }
+
+export type TransferPattern = { "stop": StopIdx, "children": TransferPatternNode[] }
+
+export val createTransferPattern = (stop: StopIdx, children: TransferPatternNode[]): TransferPattern =>
+  { "stop": stop, "children": children }
+
+val getJourneysFromChildNode = (childNode: TransferPatternNode, transfers: Transfer[], timetableLegs: TimetableLeg[], interchange: Duration): JourneyLegs[] =>
+  timetableLegs.flatMap(leg =>
+    val legs: AnyLeg[] = [...transfers, leg]
+    return childNode.getJourneys(legs, arrivalOf(leg) + interchange)
+  )
+
+val getJourneysFromNode = (node: TransferPatternNode, time: Time, transfers: Transfer[]): JourneyLegs[] =>
+  // todo perf test: is this filter needed
+  val timetableLegs = node["timetableLegs"].filter(leg => leg["stopTimes"][0]["departureTime"] >= time)
+  val transfer = node.findTransfer(time)
+  val children = node["children"]
+
+  // every leg of a node arrives at the station the node is, so the interchange added on arriving
+  // is the node's own rather than one looked up by where the leg ended. The walk goes first, as child
+  // nodes are asked for legs in the order they are reached
+  var walked: JourneyLegs[] = []
+  if transfer != null && children.length() > 0 then
+    if timetableLegs.length() == 0 || time + transfer["duration"] < arrivalOf(timetableLegs[0]) then
+      val walk: Transfer[] = [...transfers, transfer]
+      val arrival = time + transfer["duration"] + node["interchange"]
+      walked = children.flatMap(child => getJourneysFromNode(child, arrival, walk))
+    else
+      null
+
+  if timetableLegs.length() == 0 then
+    return walked
+
+  val rest: JourneyLegs[] = if children.length() == 0 then
+    timetableLegs.map(leg => [...transfers, leg])
+  else
+    children.flatMap(child => getJourneysFromChildNode(child, transfers, timetableLegs, node["interchange"]))
+
+  return [...walked, ...rest]
+
+// Return a journey seed for every child
+export val getJourneys = (pattern: TransferPattern, originTimes: OriginDepartureTimes): JourneyLegs[] =>
+  val time = originTimes[pattern["stop"]] ?? 0
+
+  return pattern["children"].flatMap(child => getJourneysFromNode(child, time, []))

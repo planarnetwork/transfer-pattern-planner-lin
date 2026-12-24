@@ -1,0 +1,92 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { Date } from "std/datetime"
+import { map } from "std/iter"
+import { st, calls, stopsFor, at } from "../../test/unit/util"
+import { newService } from "../../lin_modules/gtfs-lin/src/service"
+import { GtfsData, TripCalls, TripIndex } from "../gtfs/gtfs-loader"
+import { StopIdx } from "../gtfs/stop-table"
+import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+import { createMultipleCriteriaFilter } from "./multiple-criteria-filter"
+import { Journey } from "../journey/journey"
+
+// A journey from A to B over a trip that runs on one weekday or one date only
+val journeysOn = (days: Boolean[], dates: { Int32: Boolean }, date: Date): Int32[] =>
+  val stops = stopsFor(["A", "B"])
+  val aToB = calls(stops, [
+    st("A", 1000),
+    st("B", 1100)
+  ])
+  val service = newService(20260101, 20261231, days, dates)
+  val entry: TripCalls = { ...aToB, "trip": { ...aToB["trip"], "service": service } }
+  val trips: TripIndex = {}
+  trips[at(stops, "A")][at(stops, "B")] = [entry]
+
+  val gtfs: GtfsData = {
+    "trips": trips,
+    "transfers": {},
+    "interchange": {},
+    "stops": stops,
+    "feedStops": {},
+    "stations": {}
+  }
+  val direct: TransferPatternRepository = {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) => [[]],
+    "prepare": (origins: StopIdx[]) => null
+  }
+
+  val journeys = createDepartAfterQuery(gtfs, direct).plan(["A"], ["B", "ZZZ"], date, 1000)
+  return if journeys is Error then [] else journeys.map(j => j["departureTime"])
+
+val never = [
+  false,
+  false,
+  false,
+  false,
+  false,
+  false,
+  false
+]
+val mondays = [
+  false,
+  true,
+  false,
+  false,
+  false,
+  false,
+  false
+]
+
+val journey = (departureTime: Int32, arrivalTime: Int32): Journey =>
+  {
+    "origin": "A",
+    "destination": "B",
+    "legs": [],
+    "departureTime": departureTime,
+    "arrivalTime": arrivalTime
+  }
+
+val filtered = (journeys: Journey[]): Int32[] =>
+  createMultipleCriteriaFilter()["apply"](journeys).map(j => j["departureTime"])
+
+run(suite("DepartAfterQuery", [
+  test("asks the calendar about the date it was given", () =>
+    [
+      expect(journeysOn(never, { 20260908: true }, { "year": 2026, "month": 9, "day": 8 })).toBe([1000]),
+      expect(journeysOn(never, { 20260908: true }, { "year": 2026, "month": 9, "day": 9 })).toBe([])
+    ]
+  ),
+
+  test("pads single digit months and days", () =>
+    [
+      expect(journeysOn(mondays, {}, { "year": 2026, "month": 1, "day": 5 })).toBe([1000]),
+      expect(journeysOn(mondays, {}, { "year": 2026, "month": 1, "day": 6 })).toBe([])
+    ]
+  ),
+
+  test("drops a journey that a later one arrives no later than", () =>
+    [
+      expect(filtered([journey(1100, 1200), journey(1000, 1200), journey(1200, 1300)])).toBe([1100, 1200])
+    ]
+  )
+]))

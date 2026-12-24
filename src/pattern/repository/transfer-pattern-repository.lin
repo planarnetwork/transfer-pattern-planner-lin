@@ -7,7 +7,7 @@ import { StopIdx } from "../../gtfs/stop-table"
 export type TransferPatternRepository = {
   // The stations between the two ends of each pattern, shortest pattern first. The ends are left
   // out, as they are what was asked for.
-  "getPatterns": (StopIdx, StopIdx) => StopIdx[][],
+  "getPatterns": (StopIdx, StopIdx) => StopIdx[][] | Error,
   // Fetch what a query is about to ask for.
   //
   // A repository that holds everything has nothing to do here. One that does not - reading a file

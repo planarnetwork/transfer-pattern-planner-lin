@@ -1,0 +1,78 @@
+// Search for journeys between a set of origin and destinations departing after a given time.
+//
+// A feed and the transfer patterns for it are all this needs. They are read against one stop table,
+// which is what lets them speak of a station the same way, and the feed carries it here:
+//
+//     val stops = createStopTable()
+//     val gtfs = loadGtfs("gtfs.zip", stops)
+//     val patterns = createPatternLoader(stops).load("transfer-patterns.gz")
+//     val query = createDepartAfterQuery(gtfs, patterns.toTransferPatternRepository())
+//
+// The date is a std/datetime Date, which has no time of day or time zone for the date number and the
+// day of week to disagree about.
+
+import { Date } from "std/datetime"
+import { filter, for, map, reduce } from "std/iter"
+import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
+import { GtfsData } from "../gtfs/gtfs-loader"
+import { StopIdx, StopTable, UNKNOWN_STOP, indexOfStop } from "../gtfs/stop-table"
+import { Journey } from "../journey/journey"
+import { getJourney } from "../journey/journey-factory"
+import { createTimetableLegRepository } from "../pattern/repository/timetable-leg-repository"
+import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
+import { createTransferRepository } from "../pattern/repository/transfer-repository"
+import { createTransferPatternFactory } from "../pattern/transfer-pattern-factory"
+import { TransferPatternPlanner, createTransferPatternPlanner, plan as planPatterns } from "../pattern/transfer-pattern-planner"
+import { OriginDepartureTimes } from "../pattern/transfer-pattern"
+import { JourneyFilter } from "./journey-filter"
+import { createMultipleCriteriaFilter } from "./multiple-criteria-filter"
+
+export type DepartAfterQuery = { "planner": TransferPatternPlanner, "patterns": TransferPatternRepository, "filters": JourneyFilter[], "stops": StopTable }
+
+export val createDepartAfterQuery = (gtfs: GtfsData, patterns: TransferPatternRepository, filters: JourneyFilter[] = [createMultipleCriteriaFilter()]): DepartAfterQuery =>
+  val factory = createTransferPatternFactory(
+    patterns,
+    createTimetableLegRepository(gtfs["trips"], gtfs["stops"]),
+    createTransferRepository(gtfs["transfers"]),
+    gtfs["interchange"]
+  )
+
+  return {
+    "planner": createTransferPatternPlanner(factory),
+    "patterns": patterns,
+    "filters": filters,
+    "stops": gtfs["stops"]
+  }
+
+// A station neither the feed nor the patterns names is one nothing runs to or from, so it is left
+// out rather than planned for
+val toStopIndexes = (query: DepartAfterQuery, stops: StopID[]): StopIdx[] =>
+  stops
+    .map(stop => query["stops"].indexOfStop(stop))
+    .filter(stop => stop != UNKNOWN_STOP)
+
+// Plan a journey between the origin and destination set of stops on the given date and time.
+//
+// A repository that does not hold every pattern is given the origins first: it cannot go and read a
+// station while the planning is under way.
+export val plan = (query: DepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): Journey[] | Error =>
+  // the planner works in stop indexes, the query in the codes the caller knows
+  val from = query.toStopIndexes(origins)
+
+  val prepared = query["patterns"]["prepare"](from)
+  if prepared is Error then
+    return prepared
+
+  val originTimes: OriginDepartureTimes = {}
+  from.for(stop => originTimes[stop] = time)
+
+  val dateNumber = getDateNumber(date)
+  val journeyLegs = query["planner"].planPatterns(originTimes, query.toStopIndexes(destinations), dateNumber, getDayOfWeek(dateNumber))
+  if journeyLegs is Error then
+    return journeyLegs
+
+  val journeys = journeyLegs.map(legs => getJourney(legs))
+
+  // apply each filter to the results
+  return query["filters"].reduce(journeys, (rs, filter) => filter["apply"](rs))

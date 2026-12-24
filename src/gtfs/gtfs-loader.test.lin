@@ -1,0 +1,213 @@
+import { expect, toBe, toBeNull, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { map } from "std/iter"
+import { keys } from "std/object"
+import { st, trip, at } from "../../test/unit/util"
+import { StopID, Stop, StopTime, Transfer, Trip, TripLink, TransfersByOrigin, Interchange } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { StopTable, createStopTable, nameOf } from "./stop-table"
+import { GtfsData, TripCalls, toGtfsData } from "./gtfs-loader"
+
+val station = (id: StopID): Stop =>
+  {
+    "id": id,
+    "code": id,
+    "latitude": 0.0,
+    "longitude": 0.0,
+    "locationType": 1
+  }
+
+val platform = (id: StopID, parentStation: StopID): Stop =>
+  {
+    "id": id,
+    "latitude": 0.0,
+    "longitude": 0.0,
+    "locationType": 0,
+    "parentStation": parentStation
+  }
+
+// A feed whose stops are platforms, each belonging to a station named by its stop_code. That is how
+// the feeds this is used with identify a station, and what `normalise` resolves a call to.
+val feed = (trips: Trip[], links: TripLink[] = [], transfers: TransfersByOrigin = {}, interchange: Interchange = {}): GTFSFeed =>
+  {
+    "trips": trips,
+    "transfers": transfers,
+    "links": links,
+    "interchange": interchange,
+    "routes": {},
+    "agencies": {},
+    "areas": {},
+    "shapes": {},
+    "stops": {
+      "NRW": station("NRW"),
+      "NRW1": platform("NRW1", "NRW"),
+      "NRW2": platform("NRW2", "NRW"),
+      "DIS": station("DIS"),
+      "DIS2": platform("DIS2", "DIS"),
+      "LST": station("LST"),
+      "LST8": platform("LST8", "LST")
+    }
+  }
+
+type Loaded = [GtfsData | Null, StopTable]
+
+val load = (input: GTFSFeed): Loaded =>
+  val stops = createStopTable()
+  val gtfs = toGtfsData(input, stops)
+  return [if gtfs is Error then null else gtfs, stops]
+
+val destinationsFrom = (loaded: Loaded, origin: StopID): String[] | Null =>
+  val gtfs = loaded[0]
+  if gtfs == null then
+    return null
+
+  val byDestination = gtfs["trips"][at(loaded[1], origin)]
+  return if byDestination == null then
+    null
+  else
+    keys(byDestination).map(stop => loaded[1].nameOf(stop))
+
+val tripsBetween = (loaded: Loaded, origin: StopID, destination: StopID): TripCalls[] =>
+  val gtfs = loaded[0]
+  return if gtfs == null then
+    []
+  else
+    gtfs["trips"][at(loaded[1], origin)][at(loaded[1], destination)] ?? []
+
+val transfersBetween = (loaded: Loaded, origin: StopID, destination: StopID): Int32[] =>
+  val gtfs = loaded[0]
+  return if gtfs == null then
+    []
+  else
+    (gtfs["transfers"][at(loaded[1], origin)][at(loaded[1], destination)] ?? []).map(t => t["duration"])
+
+val transfer = (origin: StopID, destination: StopID, duration: Int32): Transfer =>
+  {
+    "origin": origin,
+    "destination": destination,
+    "duration": duration,
+    "startTime": 0,
+    "endTime": 2147483647
+  }
+
+val named = (id: String, stopTimes: StopTime[]): Trip =>
+  { ...trip(stopTimes), "tripId": id }
+
+val platforms = load(feed([trip([st("NRW1", 1000), st("DIS2", 1100), st("LST8", 1200)])]))
+
+val twice = load(feed([trip([st("NRW1", 1000), st("DIS2", 1100), st("NRW2", 1200), st("LST8", 1300)])]))
+
+val passing: StopTime = {
+  ...st("DIS2", 1100),
+  "pickUp": false,
+  "dropOff": false
+}
+
+val withPassing = load(feed([trip([st("NRW1", 1000), passing, st("LST8", 1200)])]))
+
+val boardOnly: StopTime = {
+  ...st("LST8", 1200),
+  "pickUp": true,
+  "dropOff": false
+}
+
+val coupled = load(feed(
+  [
+    named("front", [
+      st("NRW1", 1000),
+      st("DIS2", 1100)
+    ]),
+    named("rear", [
+      st("DIS2", 1130),
+      st("LST8", 1230)
+    ])
+  ],
+  [
+    {
+      "fromTripId": "front",
+      "toTripId": "rear",
+      "fromStop": "DIS2",
+      "toStop": "DIS2"
+    }
+  ]
+))
+
+val footpaths = load(feed([], [], {
+  "NRW1": [
+    transfer("NRW1", "NRW2", 300),
+    transfer("NRW1", "DIS2", 600)
+  ]
+}))
+
+val interchangeAt = (): Int32 | Null =>
+  val loaded = load(feed([], [], {}, { "NRW1": 300 }))
+  val gtfs = loaded[0]
+  return if gtfs == null then null else gtfs["interchange"][at(loaded[1], "NRW")]
+
+val stationOf = (stop: StopID): String | Null =>
+  val gtfs = platforms[0]
+  return if gtfs == null then null else gtfs["stations"][stop]
+
+run(suite("toGtfsData", [
+  test("indexes trips between the stations their platforms belong to", () =>
+    [
+      expect(destinationsFrom(platforms, "NRW")).toBe(["DIS", "LST"]),
+      expect(destinationsFrom(platforms, "DIS")).toBe(["LST"]),
+      expect(tripsBetween(platforms, "NRW", "LST").length()).toBe(1),
+      expect(stationOf("NRW1")).toBe("NRW")
+    ]
+  ),
+
+  test("keeps the feed's own stop times, so a leg still says which platform it uses", () =>
+    val trips = tripsBetween(platforms, "NRW", "LST")
+    return [
+      expect(trips[0]["calls"].map(call => call["stop"])).toBe(["NRW1", "DIS2", "LST8"]),
+      expect(trips[0]["stations"].map(stop => platforms[1].nameOf(stop))).toBe(["NRW", "DIS", "LST"])
+    ]
+  ),
+
+  test("indexes a trip that calls at a station twice once between it and each other station", () =>
+    [
+      expect(tripsBetween(twice, "NRW", "LST").length()).toBe(1),
+      expect(tripsBetween(twice, "NRW", "DIS").length()).toBe(1)
+    ]
+  ),
+
+  test("does not index a passing point, which a passenger cannot use", () =>
+    [
+      expect(destinationsFrom(withPassing, "DIS")).toBeNull(),
+      expect(tripsBetween(withPassing, "NRW", "LST").length()).toBe(1)
+    ]
+  ),
+
+  test("does not index a call it can only be boarded at as a destination", () =>
+    [
+      expect(destinationsFrom(load(feed([trip([st("NRW1", 1000), boardOnly])])), "NRW")).toBeNull()
+    ]
+  ),
+
+  test("does not index a leg between two platforms of one station", () =>
+    val loaded = load(feed([trip([st("NRW1", 1000), st("NRW2", 1005), st("LST8", 1200)])]))
+    return [
+      expect(tripsBetween(loaded, "NRW", "NRW").length()).toBe(0),
+      expect(destinationsFrom(loaded, "NRW")).toBe(["LST"])
+    ]
+  ),
+
+  // NRW to LST is only reachable on the through trip, the two portions alone never call at both
+  test("adds the trip a passenger stays on across a coupling", () =>
+    val trips = tripsBetween(coupled, "NRW", "LST")
+    return [expect(trips.map(t => t["trip"]["tripId"])).toBe(["front_rear"])]
+  ),
+
+  test("indexes footpaths between stations and drops those within one", () =>
+    [
+      expect(transfersBetween(footpaths, "NRW", "NRW")).toBe([]),
+      expect(transfersBetween(footpaths, "NRW", "DIS")).toBe([600])
+    ]
+  ),
+
+  test("reports interchange time against the station", () =>
+    [expect(interchangeAt()).toBe(300)]
+  )
+]))

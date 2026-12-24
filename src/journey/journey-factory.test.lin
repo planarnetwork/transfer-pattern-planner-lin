@@ -1,0 +1,39 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { tr, tt } from "../../test/unit/util"
+import { getJourney } from "./journey-factory"
+import { AnyLeg, isTransfer } from "./journey"
+
+val ends = (legs: AnyLeg[]): [String, String, Int32, Int32] =>
+  val journey = getJourney(legs)
+  return [
+    journey["origin"],
+    journey["destination"],
+    journey["departureTime"],
+    journey["arrivalTime"]
+  ]
+
+val expected: [String, String, Int32, Int32] = ["A", "C", 1000, 1030]
+
+run(suite("JourneyFactory", [
+  test("creates a journey from legs", () =>
+    [
+      expect(ends([tt("A", "B", 1000, 1015), tt("B", "C", 1015, 1030)])).toBe(expected)
+    ]
+  ),
+
+  test("calculates the departure time", () =>
+    [expect(ends([tr("A", "B", 15), tt("B", "C", 1015, 1030)])).toBe(expected)]
+  ),
+
+  test("calculates the arrival time", () =>
+    [expect(ends([tt("A", "B", 1000, 1015), tr("B", "C", 15)])).toBe(expected)]
+  ),
+
+  test("isTransfer returns true when given a transfer", () =>
+    [expect(isTransfer(tr("A", "B", 15))).toBe(true)]
+  ),
+
+  test("isTransfer returns false when given a timetable leg", () =>
+    [expect(isTransfer(tt("A", "B", 1000, 1015))).toBe(false)]
+  )
+]))

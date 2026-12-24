@@ -3,8 +3,9 @@
 // and the results name them again on the way out.
 
 import { push, length } from "std/array"
+import { StopID as FeedStopID } from "../../lin_modules/gtfs-lin/src/gtfs"
 
-export type StopID = String
+export type StopID = FeedStopID
 
 export type StopIdx = Int32
 

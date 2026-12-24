@@ -1,0 +1,172 @@
+import { expect, toBe, toSatisfy, test, suite, run } from "std/test"
+import { push, length } from "std/array"
+import { for, map, every } from "std/iter"
+import { join, contains } from "std/string"
+import { utf8Bytes } from "std/encoding"
+import { at, named, gzipped } from "../../../test/unit/util"
+import { StopTable, StopID, createStopTable, intern } from "../../gtfs/stop-table"
+import { PatternProvider } from "../format/pattern-provider"
+import { createLazyTransferTreeRepository, LazyTransferTreeRepository, prepare, getPatterns } from "./lazy-transfer-tree-repository"
+
+// A station's file holds every pattern that touches it, turned round so each line starts with it.
+// LST reaches NRW three ways; NRW's own file says the same three the other way about.
+val FILES: { String: String[] } = {
+  "LST": ["0LSTCBGELYNRW", "2NRW", "1NRW"],
+  "NRW": ["0NRWCBGLST", "1ELYCBGLST", "1LST"],
+  "EDB": ["0EDBGLQ"]
+}
+
+val textOf = (station: StopID): String | Null =>
+  val lines = FILES[station]
+  return if lines == null then null else "${lines.join("\n")}\n"
+
+val provider = (asked: String[], compressed: Boolean = true): PatternProvider =>
+  {
+    "get": (station: StopID) =>
+      asked.push(station)
+      val text = textOf(station)
+      return if text == null then
+        null
+      else if compressed then
+        gzipped(text)
+      else
+        utf8Bytes(text)
+  }
+
+val lazy = (asked: String[], limit: Int32 = 100): [LazyTransferTreeRepository, StopTable] =>
+  val stops = createStopTable()
+  return [createLazyTransferTreeRepository(provider(asked), stops, limit), stops]
+
+val between = (repository: LazyTransferTreeRepository, stops: StopTable, origin: StopID, destination: StopID): String[][] =>
+  val patterns = repository.getPatterns(at(stops, origin), at(stops, destination))
+  return if patterns is Error then [[patterns["message"]]] else named(stops, patterns)
+
+val fromFile = (compressed: Boolean): String[][] =>
+  val stops = createStopTable()
+  val repository = createLazyTransferTreeRepository(provider([], compressed), stops)
+  repository.prepare([stops.intern("LST")])
+  return between(repository, stops, "LST", "NRW")
+
+val reversed = (): String[][] =>
+  val held = lazy([])
+  val repository = held[0]
+  val stops = held[1]
+  repository.prepare([stops.intern("NRW")])
+  return between(repository, stops, "NRW", "LST")
+
+// The stations asked of the provider as each group of origins is prepared
+val askedFor = (groups: String[][], limit: Int32 = 100): String[] =>
+  val asked: String[] = []
+  val held = lazy(asked, limit)
+  val repository = held[0]
+  val stops = held[1]
+  groups.for(group => repository.prepare(group.map(code => stops.intern(code))))
+  return asked
+
+val nowhere = (): String[][] =>
+  val held = lazy([])
+  val repository = held[0]
+  val stops = held[1]
+  repository.prepare([stops.intern("ZZZ")])
+  stops.intern("LST")
+  return between(repository, stops, "ZZZ", "LST")
+
+val unread = (): String[][] =>
+  val held = lazy([])
+  val stops = held[1]
+  stops.intern("LST")
+  stops.intern("NRW")
+  return between(held[0], stops, "LST", "NRW")
+
+// Whether every origin of the last group is held once it has been prepared
+val holds = (groups: String[][], limit: Int32): Boolean =>
+  val held = lazy([], limit)
+  val repository = held[0]
+  val stops = held[1]
+  val glq = stops.intern("GLQ")
+  groups.for(group => repository.prepare(group.map(code => stops.intern(code))))
+  return groups[groups.length() - 1].every(code => !(repository.getPatterns(stops.intern(code), glq) is Error))
+
+val failsOnce = (): [String, String[], String[][]] =>
+  val asked: String[] = []
+  val stops = createStopTable()
+  var failing = true
+  val flaky: PatternProvider = {
+    "get": (station: StopID) =>
+      asked.push(station)
+      if failing then
+        failing = false
+        return { "type": "error", "message": "503" }
+
+      return gzipped(textOf(station) ?? "")
+  }
+  val repository = createLazyTransferTreeRepository(flaky, stops)
+  val lst = stops.intern("LST")
+  val failed = repository.prepare([lst])
+  repository.prepare([lst])
+  stops.intern("NRW")
+  return [
+    if failed is Error then failed["message"] else "",
+    asked,
+    between(repository, stops, "LST", "NRW")
+  ]
+
+val londonToNorwich = [[], ["CBG"], ["CBG", "ELY"]]
+
+run(suite("LazyTransferTreeRepository", [
+  test("reads a station's file gzipped", () =>
+    [expect(fromFile(true)).toBe(londonToNorwich)]
+  ),
+
+  test("reads a station's file already decoded", () =>
+    [expect(fromFile(false)).toBe(londonToNorwich)]
+  ),
+
+  test("answers a journey the other way round from that station's own file", () =>
+    [expect(reversed()).toBe([[], ["CBG"], ["ELY", "CBG"]])]
+  ),
+
+  test("reads a station once, however many times it is prepared", () =>
+    [expect(askedFor([["LST", "LST"], ["LST"]])).toBe(["LST"])]
+  ),
+
+  test("gives nothing for a station the feed runs nothing from", () =>
+    [expect(nowhere()).toBe([])]
+  ),
+
+  // returning nothing would come back as a journey that does not exist rather than as a fault
+  test("refuses to answer for a station it was never asked to read", () =>
+    [
+      expect(unread()[0][0]).toSatisfy(message => message.contains("patterns for LST have not been read"))
+    ]
+  ),
+
+  test("forgets the station asked for longest ago when the room runs out", () =>
+    [
+      expect(askedFor([["LST"], ["NRW"], ["EDB"], ["LST"]], 2)).toBe(["LST", "NRW", "EDB", "LST"])
+    ]
+  ),
+
+  test("keeps a station that is asked for again", () =>
+    [
+      expect(askedFor([["LST"], ["NRW"], ["LST"], ["EDB"], ["LST"]], 2)).toBe(["LST", "NRW", "EDB"])
+    ]
+  ),
+
+  test("does not drop a station the query being prepared is asking for", () =>
+    [expect(holds([["LST"], ["NRW"], ["LST", "EDB"]], 2)).toBe(true)]
+  ),
+
+  test("holds a group larger than the limit for as long as the query needs it", () =>
+    [expect(holds([["LST", "NRW", "EDB"]], 1)).toBe(true)]
+  ),
+
+  test("reads a station again after a read that failed", () =>
+    val result = failsOnce()
+    return [
+      expect(result[0]).toBe("503"),
+      expect(result[1]).toBe(["LST", "LST"]),
+      expect(result[2]).toBe(londonToNorwich)
+    ]
+  )
+]))

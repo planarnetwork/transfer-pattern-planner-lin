@@ -1,0 +1,19 @@
+import { StopID, StopTime, Time, Trip, Transfer as FeedTransfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+
+// A leg
+export type AnyLeg = Transfer | TimetableLeg
+
+// A journey is a collection of legs
+export type Journey = { "origin": StopID, "destination": StopID, "legs": AnyLeg[], "departureTime": Time, "arrivalTime": Time }
+
+// Leg of a journey
+export type Leg = { "origin": StopID, "destination": StopID }
+
+// Leg with a defined departureTime and arrivalTime time
+export type TimetableLeg = Leg & { "stopTimes": StopTime[], "trip": Trip }
+
+// Leg with a duration instead of departureTime and arrivalTime time
+export type Transfer = FeedTransfer
+
+export val isTransfer = (leg: AnyLeg): Boolean =>
+  leg is Transfer

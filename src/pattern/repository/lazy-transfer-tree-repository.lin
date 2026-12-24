@@ -1,0 +1,109 @@
+// The patterns of a station, read when a query asks for them and not before.
+//
+// A file written per station holds every pattern that touches it, in both directions, so a query
+// only ever needs the stations it departs from. The whole feed is 34 million patterns and half a
+// gigabyte held; one station is a few thousand and a few tens of kilobytes.
+//
+// `prepare` has to be called first, which DepartAfterQuery does. A station is read once and kept.
+// A read that fails is not held against the station, which is asked for again the next time a query
+// wants it.
+//
+// The stations held are a list in the order they were asked for, a hundred of them by default, so
+// one is found by looking along it. A query's own origins are never dropped whatever the limit
+// says.
+
+import { push, length, slice, unique } from "std/array"
+import { filter, find, for } from "std/iter"
+import { StopIdx, StopTable, nameOf } from "../../gtfs/stop-table"
+import { PatternLoader, createPatternLoader, load } from "../format/pattern-loader"
+import { PatternProvider } from "../format/pattern-provider"
+import { TransferTreeRepository, getPatterns } from "./transfer-tree-repository"
+import { TransferPatternRepository } from "./transfer-pattern-repository"
+
+// Stations to keep before the one asked for longest ago is dropped
+val DEFAULT_LIMIT = 100
+
+// A station that has been read, with no patterns where the feed runs nothing from it
+type Held = { "stop": StopIdx, "patterns": TransferTreeRepository | Null }
+
+export type LazyTransferTreeRepository = {
+  "provider": PatternProvider,
+  "stops": StopTable,
+  "limit": Int32,
+  "loader": PatternLoader,
+  // the station asked for longest ago is first
+  "stations": Held[]
+}
+
+export val createLazyTransferTreeRepository = (provider: PatternProvider, stops: StopTable, limit: Int32 = DEFAULT_LIMIT): LazyTransferTreeRepository =>
+  {
+    "provider": provider,
+    "stops": stops,
+    "limit": limit,
+    "loader": createPatternLoader(stops),
+    "stations": []
+  }
+
+val read = (repository: LazyTransferTreeRepository, origin: StopIdx): TransferTreeRepository | Null | Error =>
+  // a station the feed runs nothing from has no file, and no patterns either
+  val bytes = repository["provider"]["get"](repository["stops"].nameOf(origin))
+  return match bytes
+    is Error => bytes
+    is Null => null
+    else => repository["loader"].load(bytes)
+
+// Put a station at the back of the queue to be dropped, reading it first if it is not held.
+val hold = (repository: LazyTransferTreeRepository, origin: StopIdx): Null | Error =>
+  val held = repository["stations"].find(station => station["stop"] == origin)
+  if held != null then
+    repository["stations"] = repository["stations"].filter(station => station["stop"] != origin)
+    repository["stations"].push(held)
+    return null
+
+  val patterns = repository.read(origin)
+  if patterns is Error then
+    return patterns
+
+  repository["stations"].push({ "stop": origin, "patterns": patterns })
+  return null
+
+// Drop the stations asked for longest ago, keeping at least what the query being prepared needs: a
+// group larger than the limit is worth holding for the length of a query rather than failing.
+val forget = (repository: LazyTransferTreeRepository, keep: Int32): Null =>
+  val limit = if repository["limit"] > keep then repository["limit"] else keep
+  val held = repository["stations"].length()
+  if held > limit then
+    repository["stations"] = repository["stations"].slice(held - limit, held)
+  return null
+
+// Read the stations a query is about to ask about, and keep the ones already held.
+export val prepare = (repository: LazyTransferTreeRepository, origins: StopIdx[]): Null | Error =>
+  val wanted = origins.unique()
+  var failure: Error | Null = null
+
+  wanted.for(origin =>
+    if failure == null then
+      val result = repository.hold(origin)
+      if result is Error then
+        failure = result
+  )
+
+  repository.forget(wanted.length())
+  return failure
+
+export val getPatterns = (repository: LazyTransferTreeRepository, origin: StopIdx, destination: StopIdx): StopIdx[][] | Error =>
+  val held = repository["stations"].find(station => station["stop"] == origin)
+  if held == null then
+    return {
+      "type": "error",
+      "message": "The patterns for ${repository["stops"].nameOf(origin)} have not been read. This repository reads a station when it is asked to, so prepare must be given every origin before a query runs."
+    }
+
+  val patterns = held["patterns"]
+  return if patterns == null then [] else patterns.getPatterns(origin, destination)
+
+export val toTransferPatternRepository = (repository: LazyTransferTreeRepository): TransferPatternRepository =>
+  {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) => repository.getPatterns(origin, destination),
+    "prepare": (origins: StopIdx[]) => repository.prepare(origins)
+  }

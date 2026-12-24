@@ -1,0 +1,21 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { at, tr, stopsFor } from "../../../test/unit/util"
+import { TransferIndex } from "../../gtfs/gtfs-loader"
+import { createTransferRepository, getTransfers } from "./transfer-repository"
+import { Transfer } from "../../journey/journey"
+
+val between = (destination: String): Transfer[] =>
+  val stops = stopsFor(["A", "B", "C"])
+  val index: TransferIndex = {}
+  index[at(stops, "A")][at(stops, "B")] = [tr("A", "B", 100)]
+  return createTransferRepository(index).getTransfers(at(stops, "A"), at(stops, destination))
+
+run(suite("TransferRepository", [
+  test("returns transfers between a given origin and destination", () =>
+    [expect(between("B")).toBe([tr("A", "B", 100)])]
+  ),
+
+  test("returns an empty array if transfers can't be found", () =>
+    [expect(between("C")).toBe([])]
+  )
+]))
