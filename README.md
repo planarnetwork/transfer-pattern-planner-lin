@@ -93,24 +93,30 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 ## Performance
 
-The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, on 8 threads, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work at a load of 30 to 40, Node 26.15.1, Lin 2.0.3, the best of three runs.
+The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1, Lin 2.0.3, the best of three runs, at a load of 16 to 31 for generation and 30 to 40 for queries. Totals are wall clock, peak memory is that of the same run.
 
 These timings are provisional. Lin 2.0.3 cannot build this code as it stands, so they are of a copy that renames three functions and holds the pattern tree of `StringResults` in arrays.
 
-| | transfer-pattern-planner | this port |
+| generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
+|---|---|---|---|---|
+| | 1 thread | 1 thread | 8 threads | 8 threads |
+| csa: load and prepare | 2.9s | 1.3s | 2.9s | 1.3s |
+| csa: plan 30 stations | 21.1s | 18.9s | 3.2s | 2.6s |
+| csa: merge 514,794 patterns | 0.71s | 0.33s | 0.61s | 0.33s |
+| csa: total | 24.7s | 20.5s | 6.8s | 4.2s |
+| csa: peak memory | 0.73GB | 0.49GB | 1.05GB | 0.49GB |
+| raptor: load and prepare | 2.7s | 1.2s | 2.8s | 1.2s |
+| raptor: plan 30 stations | 28.4s | 25.1s | 5.5s | 4.4s |
+| raptor: merge 500,233 patterns | 0.65s | 0.36s | 0.69s | 0.35s |
+| raptor: total | 31.7s | 26.7s | 9.2s | 5.9s |
+| raptor: peak memory | 0.77GB | 0.35GB | 1.85GB | 0.35GB |
+
+| queries | transfer-pattern-planner | this port |
 |---|---|---|
-| raptor: load and prepare | 2.7s | 1.3s |
-| raptor: plan 30 stations | 5.9s | 4.2s |
-| raptor: merge 500,233 patterns | 0.73s | 0.34s |
-| raptor: peak memory | 1.8GB | 0.34GB |
-| csa: load and prepare | 2.9s | 1.2s |
-| csa: plan 30 stations | 3.1s | 6.9s |
-| csa: merge 514,794 patterns | 0.66s | 0.34s |
-| csa: peak memory | 1.1GB | 0.49GB |
-| query: read the feed | 3.2s | 1.4s |
-| query: read the patterns | 117ms | 43ms |
-| query: 576 plans | 276ms | 650ms |
-| query: peak memory | 1.2GB | 0.59GB |
+| read the feed | 3.2s | 1.4s |
+| read the patterns | 117ms | 43ms |
+| 576 plans | 276ms | 650ms |
+| peak memory | 1.2GB | 0.59GB |
 
 The same copy finds the same patterns as the original, by either algorithm, and the same journeys: 100,362 from the raptor patterns and 94,949 from the connection scan's, each program reading the file the other wrote.
 
@@ -118,7 +124,7 @@ The same copy finds the same patterns as the original, by either algorithm, and 
 
 - Classes are records, and their methods functions that take the record first. `new X(...)` is `createX(...)`.
 - Brotli is not supported: patterns are gzip or plain.
-- Left out: `UrlPatternProvider` and `PatternLoader.loadFromUrl` (Lin's HTTP client returns text, not bytes), the browser sources, `PlannerClient`, `PlannerHost` and their protocol, and `SharedTimetable`, which threads sharing a frozen timetable do not need.
+- Left out: `UrlPatternProvider` and `PatternLoader.loadFromUrl` (Lin's HTTP client returns text, not bytes), the browser sources, `PlannerClient`, `PlannerHost` and their protocol, and `readSharedTimetable`: the threads read one frozen timetable of the date.
 - `Container` reads the feed and then the patterns, since both add to one table of stations.
 - A query's date is a `std/datetime` `Date`, and queries return an Error where the original throws.
 
