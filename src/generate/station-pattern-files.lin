@@ -108,7 +108,14 @@ val finish = (files: StationPatternFiles, buckets: LineBuckets, directory: Strin
     return null
   )
 
-  return failure ?? files.removeWithdrawn(directory, stations) ?? { "stations": stations.length(), "bytes": bytes }
+  if failure is Error then
+    return failure
+
+  val removed = files.removeWithdrawn(directory, stations)
+  if removed is Error then
+    return removed
+
+  return { "stations": stations.length(), "bytes": bytes }
 
 export val write = (files: StationPatternFiles, lines: String[], directory: String): WrittenFiles | Error =>
   val prepared = files.prepare(directory)

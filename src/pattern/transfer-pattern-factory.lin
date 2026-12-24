@@ -70,7 +70,11 @@ export val getTransferPatterns = (factory: TransferPatternFactory, origins: Stop
   val patterns: TransferPattern[] = []
   val failure = origins.findMap(origin =>
     val pattern = factory.getTransferPatternForOrigin(origin, destinations, date, dow)
-    return if pattern is Error then pattern else patterns.push(pattern)
+    if pattern is Error then
+      return pattern
+
+    patterns.push(pattern)
+    return null
   )
 
   return failure ?? patterns

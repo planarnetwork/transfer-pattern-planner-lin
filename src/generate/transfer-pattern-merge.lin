@@ -57,8 +57,12 @@ val dealOut = (buckets: LineBuckets, inputs: String[]): String[] | Error =>
 
 // Write the patterns of each bucket, front coded, and return how many there are
 val writeBuckets = (buckets: LineBuckets, names: String[], plain: String): Int32 | Error =>
+  val emptied = writeFile(plain, "")
+  if emptied is Error then
+    return emptied
+
   var total = 0
-  val failure = writeFile(plain, "") ?? names.findMap(name =>
+  val failure = names.findMap(name =>
     val patterns = buckets.sortedLines(name)
     if patterns is Error then
       return patterns
