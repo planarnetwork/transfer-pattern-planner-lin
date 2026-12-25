@@ -93,7 +93,7 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 ## Performance
 
-The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1, Lin 2.1.0, the best run of each figure, at a load of 2 to 4. Totals are wall clock.
+The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1. The generation figures are Lin 2.1.0, the best run of each figure, at a load of 2 to 4; totals are wall clock.
 
 | generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
 |---|---|---|---|---|
@@ -111,11 +111,11 @@ The GB rail feed of 17 December 2026, the patterns of the 30 stations the querie
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|
-| read the feed | 3.0s | 1.5s |
-| read the patterns | 111ms | 43ms |
-| 576 plans | 247ms | 557ms |
+| read the feed | 3.1s | 1.6s |
+| read the patterns | 116ms | 45ms |
+| 576 plans | 282ms | 204ms |
 
-Most of the gap in the 576 plans is a known cost in Lin: telling the two kinds of leg apart with `is` checks the whole value, where the original looks for one key.
+The query figures are Lin after 2.1.0, the best of seven runs of `test/compare/journeys.lin` and `journeys.mjs`, at a load of 29 to 41, so they are provisional. Each time covers only its own step. The 576 plans keep every journey and write them after the timer stops, and the feed is still held when the time is taken, so releasing it is not counted.
 
 This port finds the same patterns as the original, by either algorithm, and the same journeys: 100,362 from the raptor patterns and 94,949 from the connection scan's, each program reading the file the other wrote.
 
