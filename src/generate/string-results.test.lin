@@ -7,7 +7,7 @@ import { for, map, filter, range } from "std/iter"
 import { startsWith, endsWith } from "std/string"
 import { createStringResults, file, lines, StringResults } from "./string-results"
 
-// File a path as `add` does once it has walked one: the stops it was boarded at, last first
+// File a path as `addReached` does once it has walked one: the stops it was boarded at, last first
 val mergePath = (results: StringResults, path: String[]): Null =>
   val boarded = path.reverse()
   val changePoints = range(1, boarded.length()).map(i => boarded[i])
