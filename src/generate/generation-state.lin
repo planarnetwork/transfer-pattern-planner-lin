@@ -1,0 +1,45 @@
+// How far the planning of several dates has got: what the threads of a run share to hand out
+// stations and to tell when a date is finished with.
+//
+// Stations are numbered through every date in turn, so no worker is given a station of a date until
+// those of the dates before it are all taken. A worker moves on to a later date only once it has
+// written what it took and closed its files, so a date is written when every worker has moved past
+// it.
+
+import { arrayAllocateFilled } from "std/array"
+import { every } from "std/iter"
+
+export type GenerationState = {
+  // The number of the next station nobody has taken
+  "next": Int32,
+  // The date each worker is writing the patterns of
+  "writing": Int32[],
+  // Set when something has failed and the rest of the run is to be given up
+  "stopped": Boolean
+}
+
+export val createGenerationState = (workers: Int32): GenerationState =>
+  {
+    "next": 0,
+    "writing": arrayAllocateFilled(workers, 0),
+    "stopped": false
+  }
+
+// The number of a station to plan out of so many, or null when there are none to do
+export val takeStation = (state: GenerationState, stations: Int32): Int32 | Null =>
+  if state["stopped"] || state["next"] >= stations then
+    return null
+
+  val taken = state["next"]
+  state["next"] = taken + 1
+  return taken
+
+// The worker has closed the files of every date before this one
+export val moveOn = (state: GenerationState, worker: Int32, date: Int32): Null =>
+  state["writing"][worker] = date
+
+export val isWritten = (state: GenerationState, date: Int32): Boolean =>
+  state["writing"].every(writing => writing > date)
+
+export val stop = (state: GenerationState): Null =>
+  state["stopped"] = true

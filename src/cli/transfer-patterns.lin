@@ -11,14 +11,13 @@
 // read. WORKERS sets how many threads there are.
 
 import { push, length, contains } from "std/array"
-import { for, map, filter, find, range, tryMap } from "std/iter"
+import { map, filter, find, tryMap } from "std/iter"
 import { startsWith, split } from "std/string"
 import { args, exit, print, printErr } from "std/io"
 import { getEnv } from "std/env"
 import { cpuCount } from "std/process"
-import { shared, frozen, parallel } from "std/async"
+import { frozen, parallel } from "std/async"
 import { tempDir, rm } from "std/fs"
-import { now, elapsed } from "std/time"
 import { Date } from "std/datetime"
 import { parseInt32 } from "std/number"
 import { loadGTFS } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
@@ -34,12 +33,10 @@ import { PatternQuery } from "../generate/pattern-query"
 import { createStringResults } from "../generate/string-results"
 import { createTransferPatternQuery, toPatternQuery } from "../generate/transfer-pattern-query"
 import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../generate/connection-scan-pattern-query"
-import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-merge"
-import { partitionBoundaries } from "../generate/pattern-partitions"
 import { shareTimetable } from "../generate/shared-timetable"
 import { raptorOrder, connectionScanOrder } from "../generate/station-order"
 import { parseDates, outputFiles } from "../generate/pattern-dates"
-import { runWorker } from "./transfer-pattern-worker"
+import { generate } from "./pattern-generation"
 
 val USAGE = "Please specify a GTFS file and a date, dates or range of dates, and optionally where to write the patterns, which has to end .gz. --combine writes one file of the patterns of all the dates. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
 
@@ -82,73 +79,25 @@ val getStops = (filename: String): StopID[] | Error =>
 
   return failure ?? stops
 
-// How many ranges of leading station the patterns are dealt into: several for each thread, so that
-// one large range does not keep the rest waiting
-val PARTITIONS = 256
-
-// The most ranges sorted at once. Each is held in memory while it is sorted, and more threads than
-// this take more of it without merging any sooner.
-val MERGE_THREADS = 16
-
-// Plan every stop of every date on as many threads, each writing its own files, and merge the files
-// into each output. Dates that are combined are written to one directory, so that the one merge
-// drops the patterns they share.
-val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], output: String, combine: Boolean): Null | Error =>
+// Plan and merge every date, with a working directory of the run's own
+val generateFiles = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], output: String, combine: Boolean): Null | Error =>
   val asked = getEnv("WORKERS")
   val wanted = if asked == null then cpuCount() - 2 else parseInt32(asked)
-  val jobs = stops[0].length() * dates.length()
-  val available = if wanted < jobs then wanted else jobs
-  val workers = if available < 1 then 1 else available
+  val workDir = tempDir()
+  if workDir is Error then
+    return workDir
 
-  print(
-    "Planning ${stops[0].length()} stops on ${dates.length()} dates with ${workers} workers"
+  val result = generate(
+    timetables,
+    createQuery,
+    stops,
+    dates,
+    outputFiles(output, dates, combine),
+    wanted,
+    workDir
   )
-
-  val files = outputFiles(output, dates, combine)
-  val workDirs = files.tryMap(_ => tempDir())
-  if workDirs is Error then
-    return workDirs
-
-  val directories = range(0, dates.length()).map(day => workDirs[if combine then 0 else day])
-
-  val started = now()
-  val next = shared([0])
-  val boundaries = partitionBoundaries(stops[0], PARTITIONS)
-  val results = parallel(range(0, workers).map(id =>
-    () =>
-      runWorker(
-        day => createQuery(timetables[day]),
-        stops,
-        next,
-        dates,
-        directories,
-        id,
-        boundaries
-      )
-  ))
-  val failure = results.find(result => result is Error)
-  if failure is Error then
-    return failure
-
-  print("Planned in ${elapsed(started)}ms")
-
-  val mergeThreads = if workers < MERGE_THREADS then workers else MERGE_THREADS
-  val merges = range(0, files.length()).tryMap(i =>
-    print("Merging into ${files[i]}")
-
-    val merging = now()
-    val merged = createTransferPatternMerge(workDirs[i]).merge(boundaries.length() + 1, workers, files[i], mergeThreads)
-    print("Merged in ${elapsed(merging)}ms")
-    rm(workDirs[i], { "recursive": true })
-    if merged is Error then
-      return merged
-
-    print("${merged["patterns"]} patterns, ${merged["bytes"]} bytes")
-    return null
-  )
-
-  if merges is Error then
-    return merges
+  rm(workDir, { "recursive": true })
+  return result
 
 // Read the feed once and build the network of each date from it
 val generateWithRaptor = (filename: String, dates: Date[], stops: StopID[], output: String, combine: Boolean): Null | Error =>
@@ -168,7 +117,7 @@ val generateWithRaptor = (filename: String, dates: Date[], stops: StopID[], outp
   if widths is Error then
     return widths
 
-  return generate(
+  return generateFiles(
     networks.map(network => frozen(network)),
     timetable => createTransferPatternQuery(timetable, () => createStringResults()).toPatternQuery(),
     networks.map(network => raptorOrder(stops, network)),
@@ -189,7 +138,7 @@ val generateWithConnectionScan = (filename: String, dates: Date[], stops: StopID
   // one after another: asking which trips run on a date is remembered in the feed's calendar
   val timetables = dates.map(date => shareTimetable(gtfs, date))
 
-  return generate(
+  return generateFiles(
     timetables.map(timetable => frozen(timetable)),
     timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
     timetables.map(timetable => connectionScanOrder(stops, timetable)),

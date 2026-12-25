@@ -1,0 +1,141 @@
+// Plans every station of every date on as many threads as asked, each writing its own files, and
+// merges the files of each output as soon as its dates are planned, while later dates are still
+// being planned.
+//
+// There is an output for each date, or one for them all. Dates that are combined are written to one
+// directory, so that the one merge drops the patterns they share.
+
+import { length } from "std/array"
+import { for, map, find, range, tryMap, while } from "std/iter"
+import { print } from "std/io"
+import { shared, withLock, async, await, parallel } from "std/async"
+import { mkdir, rm, exists } from "std/fs"
+import { join as joinPath } from "std/path"
+import { toString } from "std/string"
+import { now, elapsed, sleep } from "std/time"
+import { Date } from "std/datetime"
+import { StopID } from "../gtfs/stop-table"
+import { PatternQuery } from "../generate/pattern-query"
+import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-merge"
+import { partitionBoundaries } from "../generate/pattern-partitions"
+import { GenerationState, createGenerationState, isWritten, stop } from "../generate/generation-state"
+import { runWorker } from "./transfer-pattern-worker"
+
+// How many ranges of leading station the patterns are dealt into: several for each thread, so that
+// one large range does not keep the rest waiting
+val PARTITIONS = 256
+
+// The most ranges sorted at once. Each is held in memory while it is sorted, and more threads than
+// this take more of it without merging any sooner.
+val MERGE_THREADS = 16
+
+// Run on a thread of its own, so that a fault stops the run as a returned error does
+val guarded = (state: Shared<GenerationState>, work: () => Null | Error): Null | Error =>
+  val done = await(async(work))
+  if done is Error then state.withLock(run => run.stop())
+  return done
+
+// Wait until every worker has finished with the date. False if the run was stopped first.
+val waitFor = (state: Shared<GenerationState>, date: Int32): Boolean =>
+  var written = false
+
+  while(() =>
+    if state.withLock(run => run["stopped"]) then
+      return false
+
+    written = state.withLock(run => run.isWritten(date))
+    if written then
+      return false
+
+    sleep(20)
+    return true
+  )
+
+  return written
+
+// Merge each output in turn once the last date that goes into it has been planned
+val mergeOutputs = (state: Shared<GenerationState>, files: String[], lastDates: Int32[], directories: String[], partitions: Int32, workers: Int32): Null | Error =>
+  val threads = if workers < MERGE_THREADS then workers else MERGE_THREADS
+  var failure: Error | Null = null
+
+  range(0, files.length()).while(i =>
+    if !waitFor(state, lastDates[i]) then
+      return false
+
+    print("Merging into ${files[i]}")
+    val started = now()
+    val merged = createTransferPatternMerge(directories[i]).merge(partitions, workers, files[i], threads)
+    if merged is Error then
+      failure = merged
+      return false
+
+    print("Merged in ${elapsed(started)}ms")
+    print("${merged["patterns"]} patterns, ${merged["bytes"]} bytes")
+    // the space is wanted for the dates still to be written
+    rm(directories[i], { "recursive": true })
+    return true
+  )
+
+  return failure
+
+// `stops` holds the stations of each date in the order to plan them, and `files` either a file for
+// each date or one for all of them. The working files go in directories of `workDir`, which are
+// removed however the run ends.
+export val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], files: String[], asked: Int32, workDir: String): Null | Error =>
+  // no more threads than there are stations to plan, and one to say so where there are none
+  val jobs = stops[0].length() * dates.length()
+  val available = if asked < jobs then asked else jobs
+  val workers = if available < 1 then 1 else available
+
+  print(
+    "Planning ${stops[0].length()} stops on ${dates.length()} dates with ${workers} workers"
+  )
+
+  val outputs = range(0, files.length()).map(i => joinPath([workDir, i.toString()]))
+  val made = outputs.tryMap(directory => mkdir(directory, null))
+  if made is Error then
+    return made
+
+  val combined = files.length() < dates.length()
+  val directories = range(0, dates.length()).map(day => outputs[if combined then 0 else day])
+  val lastDates = range(0, files.length()).map(i => if combined then dates.length() - 1 else i)
+  val boundaries = partitionBoundaries(stops[0], PARTITIONS)
+  val state = shared(createGenerationState(workers))
+
+  val started = now()
+  val merging = async(() =>
+    guarded(
+      state,
+      () => mergeOutputs(state, files, lastDates, outputs, boundaries.length() + 1, workers)
+    )
+  )
+  val planned = parallel(range(0, workers).map(id =>
+    () =>
+      guarded(state, () =>
+        runWorker(
+          day => createQuery(timetables[day]),
+          stops,
+          state,
+          dates,
+          directories,
+          id,
+          boundaries
+        )
+      )
+  ))
+  print("Planned in ${elapsed(started)}ms")
+
+  val merged = await(merging)
+
+  outputs.for(directory =>
+    if exists(directory) then rm(directory, { "recursive": true })
+  )
+
+  val failure = planned.find(result => result is Error)
+
+  return if failure is Error then
+    failure
+  else if merged is Error then
+    merged
+  else
+    null
