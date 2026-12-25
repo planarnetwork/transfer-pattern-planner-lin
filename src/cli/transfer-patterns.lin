@@ -85,6 +85,10 @@ val getStops = (filename: String): StopID[] | Error =>
 // one large range does not keep the rest waiting
 val PARTITIONS = 256
 
+// The most ranges sorted at once. Each is held in memory while it is sorted, and more threads than
+// this take more of it without merging any sooner.
+val MERGE_THREADS = 16
+
 // Plan every stop of every date on as many threads, each writing its own files, and merge the files
 // of each date
 val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], output: String): Null | Error =>
@@ -123,12 +127,13 @@ val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: Sto
 
   print("Planned in ${elapsed(started)}ms")
 
+  val mergeThreads = if workers < MERGE_THREADS then workers else MERGE_THREADS
   val merges = range(0, dates.length()).tryMap(day =>
     val file = datedOutput(output, dates[day], dates.length())
     print("Merging into ${file}")
 
     val merging = now()
-    val merged = createTransferPatternMerge(workDirs[day]).merge(boundaries.length() + 1, workers, file, workers)
+    val merged = createTransferPatternMerge(workDirs[day]).merge(boundaries.length() + 1, workers, file, mergeThreads)
     print("Merged in ${elapsed(merging)}ms")
     rm(workDirs[day], { "recursive": true })
     if merged is Error then
