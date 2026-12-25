@@ -56,6 +56,9 @@ val run = (feed: String, patternFile: String, rounds: Int32): Null | Error =>
   found = count(unfiltered, rounds)
   print("unfiltered queries: ${elapsed(started)}ms, ${found} journeys")
 
+  // What was timed reads these, so it is still held when the time is taken.
+  print("${length(gtfs["trips"])} trips, ${length(filtered["filters"])} and ${length(unfiltered["filters"])} filters")
+
 val arguments = args()
 val rounds = if length(arguments) > 2 then parseInt32(arguments[2]) else 1
 val result = run(arguments[0], arguments[1], if rounds is Int32 then rounds else 1)
