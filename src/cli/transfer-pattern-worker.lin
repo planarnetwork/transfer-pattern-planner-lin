@@ -4,8 +4,9 @@
 // than a feed to build one from. They take the stations from a counter they share, so a thread
 // that draws quick stations plans more of them.
 //
-// Its patterns go straight to a file of its own, which the run merges once every station is done.
-// Folding them into a tree needs all of them in order, so a worker cannot do that part alone.
+// Its patterns go to files of its own, dealt by leading station, which the run merges once every
+// station is done. Folding them into a tree needs all of them in order, so a worker cannot do that
+// part alone.
 
 import { length } from "std/array"
 import { while } from "std/iter"
@@ -28,10 +29,8 @@ val take = (next: Shared<Int32[]>): Int32 =>
   )
 
 // Plan stations until none are left, writing their patterns to the output file
-export val runWorker = (query: PatternQuery, stops: StopID[], next: Shared<Int32[]>, date: Date, output: String): Null | Error =>
-  val patterns = createTransferPatternFile(output)
-  if patterns is Error then
-    return patterns
+export val runWorker = (query: PatternQuery, stops: StopID[], next: Shared<Int32[]>, date: Date, directory: String, worker: Int32, boundaries: String[]): Null | Error =>
+  val patterns = createTransferPatternFile(directory, worker, boundaries)
 
   var failure: Error | Null = null
 

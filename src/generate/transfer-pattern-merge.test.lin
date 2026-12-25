@@ -1,23 +1,20 @@
 import { expect, toBe, test, suite, run } from "std/test"
 import { length } from "std/array"
-import { filter, map, repeat } from "std/iter"
-import { startsWith, fromUtf8, join, split } from "std/string"
+import { filter, for, repeat } from "std/iter"
+import { endsWith, fromUtf8, split } from "std/string"
 import { join as joinPath } from "std/path"
-import { writeFileBytes, readFileBytes, ls, withTempDir } from "std/fs"
+import { readFileBytes, ls, withTempDir } from "std/fs"
 import { collect } from "std/stream"
 import { gunzip } from "std/compress"
-import { gzipped } from "../../test/unit/util"
 import { readPaths, PatternPath } from "../pattern/format/pattern-reader"
 import { createTransferPatternMerge, merge } from "./transfer-pattern-merge"
+import { createTransferPatternFile, store, close } from "./transfer-pattern-file"
 
-val part = (dir: String, name: String, lines: String[]): String =>
-  val file = joinPath([dir, name])
-  val bytes = gzipped("${lines.join("\n")}\n")
-  if bytes is Error then
-    return bytes["message"]
-
-  writeFileBytes(file, bytes)
-  return file
+// Write the lines as one worker would, dealt at a boundary that puts the last stations apart
+val part = (dir: String, worker: Int32, lines: String[]): Null | Error =>
+  val patterns = createTransferPatternFile(dir, worker, ["C"])
+  val stored = patterns.store(lines)
+  return stored ?? patterns.close()
 
 val textOf = (file: String): String =>
   val compressed = readFileBytes(file)
@@ -36,9 +33,9 @@ type Merged = { "patterns": Int32, "text": String, "left": Int32 }
 // Merge the parts, each a list of lines, in a directory of their own
 val merged = (parts: String[][], output: String): Merged =>
   val result = withTempDir(dir =>
-    val inputs = parts.map((lines, i) => part(dir, "part${i}.gz", lines))
+    parts.for((lines, i) => part(dir, i, lines))
     val out = joinPath([dir, output])
-    val done = createTransferPatternMerge(dir).merge(inputs, out)
+    val done = createTransferPatternMerge(dir).merge(2, parts.length(), out, 2)
     if done is Error then
       return {
         "patterns": -1,
@@ -50,7 +47,7 @@ val merged = (parts: String[][], output: String): Merged =>
     val left = if files is Error then
       -1
     else
-      files.filter(file => file.startsWith("patterns-")).length()
+      files.filter(file => file.endsWith(".txt")).length()
     return {
       "patterns": done["patterns"],
       "text": textOf(out),

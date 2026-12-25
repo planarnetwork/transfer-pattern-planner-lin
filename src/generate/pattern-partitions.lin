@@ -1,0 +1,50 @@
+// The ranges of leading stations that patterns are dealt into as they are found, so that each range
+// can be sorted on its own and the ranges written one after another are in order.
+//
+// A pattern is led by whichever of its ends sorts first, so a station early in the alphabet leads
+// more of them than a late one. The ranges are cut to hold about as many pairs of stations each.
+
+import { push, length, sortBy } from "std/array"
+import { range, for, while } from "std/iter"
+
+// The first station of every range but the first
+export val partitionBoundaries = (stops: String[], count: Int32): String[] =>
+  val sorted = stops.sortBy(stop => stop)
+  val stations: Int64 = sorted.length()
+  val pairs = stations * (stations + 1) / 2
+  val boundaries: String[] = []
+  var led: Int64 = 0
+
+  range(0, sorted.length()).for(rank =>
+    val next = boundaries.length() + 1
+    if rank > 0 && next < count && led >= pairs * next / count then
+      boundaries.push(sorted[rank])
+
+    led = led + (stations - rank)
+  )
+
+  return boundaries
+
+// Which range a leading station falls in: the number of boundaries at or before it
+export val partitionOf = (boundaries: String[], station: String): Int32 =>
+  var low = 0
+  var high = boundaries.length()
+
+  while(() =>
+    if low >= high then
+      return false
+
+    val middle = (low + high) / 2
+    if boundaries[middle] <= station then
+      low = middle + 1
+    else
+      high = middle
+
+    return true
+  )
+
+  return low
+
+// The file one worker writes the lines of one range to
+export val partitionFile = (directory: String, partition: Int32, worker: Int32): String =>
+  "${directory}/partition-${partition}-worker-${worker}.txt"

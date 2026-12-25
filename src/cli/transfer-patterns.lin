@@ -9,7 +9,6 @@
 import { push, length } from "std/array"
 import { for, map, filter, find, range } from "std/iter"
 import { startsWith, split } from "std/string"
-import { join as joinPath } from "std/path"
 import { args, exit, print, printErr } from "std/io"
 import { getEnv } from "std/env"
 import { cpuCount } from "std/process"
@@ -32,7 +31,9 @@ import { createStringResults } from "../generate/string-results"
 import { createTransferPatternQuery, toPatternQuery } from "../generate/transfer-pattern-query"
 import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../generate/connection-scan-pattern-query"
 import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-merge"
+import { partitionBoundaries } from "../generate/pattern-partitions"
 import { shareTimetable } from "../generate/shared-timetable"
+import { raptorOrder, connectionScanOrder } from "../generate/station-order"
 import { runWorker } from "./transfer-pattern-worker"
 
 val USAGE = "Please specify a GTFS file and date, and optionally where to write the patterns, which has to end .gz. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
@@ -76,7 +77,11 @@ val getStops = (filename: String): StopID[] | Error =>
 
   return failure ?? stops
 
-// Plan every stop on as many threads, each writing a file, and merge the files
+// How many ranges of leading station the patterns are dealt into: several for each thread, so that
+// one large range does not keep the rest waiting
+val PARTITIONS = 256
+
+// Plan every stop on as many threads, each writing its own files, and merge the files
 val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, stops: StopID[], date: Date, output: String): Null | Error =>
   val asked = getEnv("WORKERS")
   val wanted = if asked == null then cpuCount() - 2 else parseInt32(asked)
@@ -91,9 +96,9 @@ val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, stops: StopID
 
   val started = now()
   val next = shared([0])
-  val parts = range(0, workers).map(id => joinPath([workDir, "worker-${id}.gz"]))
+  val boundaries = partitionBoundaries(stops, PARTITIONS)
   val results = parallel(
-    parts.map(part => () => runWorker(createQuery(timetable), stops, next, date, part))
+    range(0, workers).map(id => () => runWorker(createQuery(timetable), stops, next, date, workDir, id, boundaries))
   )
   val failure = results.find(result => result is Error)
   if failure is Error then
@@ -102,7 +107,9 @@ val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, stops: StopID
   print("Planned in ${elapsed(started)}ms")
   print("Merging into ${output}")
 
-  val merged = createTransferPatternMerge(workDir).merge(parts, output)
+  val merging = now()
+  val merged = createTransferPatternMerge(workDir).merge(boundaries.length() + 1, workers, output, workers)
+  print("Merged in ${elapsed(merging)}ms")
   rm(workDir, { "recursive": true })
   if merged is Error then
     return merged
@@ -128,7 +135,7 @@ val generateWithRaptor = (filename: String, date: Date, stops: StopID[], output:
   return generate(
     frozen(network),
     timetable => createTransferPatternQuery(timetable, () => createStringResults()).toPatternQuery(),
-    stops,
+    raptorOrder(stops, network),
     date,
     output
   )
@@ -142,10 +149,12 @@ val generateWithConnectionScan = (filename: String, date: Date, stops: StopID[],
   if widths is Error then
     return widths
 
+  val running = shareTimetable(gtfs, date)
+
   return generate(
-    frozen(shareTimetable(gtfs, date)),
+    frozen(running),
     timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
-    stops,
+    connectionScanOrder(stops, running),
     date,
     output
   )

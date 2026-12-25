@@ -1,0 +1,47 @@
+// The order to plan stations in: busiest first.
+//
+// A station is planned by one thread, and a large one takes many times as long as a small one, so
+// one drawn near the end leaves every other thread waiting for it. How many departures a station
+// has is a good enough measure of how long it takes.
+
+import { length, sortBy, arrayAllocateFilled } from "std/array"
+import { for, range, map } from "std/iter"
+import { StopID } from "../gtfs/stop-table"
+import { Network } from "../../lin_modules/raptor-lin/src/network/network"
+import { GtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+
+val busiestFirst = (stops: StopID[], departures: { StopID: Int32 }): StopID[] =>
+  stops.sortBy(stop => 0 - (departures[stop] ?? 0))
+
+// The stations in the order to plan them with raptor
+export val raptorOrder = (stops: StopID[], network: Network): StopID[] =>
+  val byStop = network["timetable"]["routesByStop"]
+  val tripOffsets = network["timetable"]["routes"]["tripOffsets"]
+  val departures: { StopID: Int32 } = {}
+
+  range(0, network["stopIds"].length()).for(stop =>
+    var total = 0
+    range(byStop["offsets"][stop], byStop["offsets"][stop + 1]).for(i =>
+      val route = byStop["route"][i]
+      total = total + tripOffsets[route + 1] - tripOffsets[route]
+    )
+    departures[network["stopIds"][stop]] = total
+  )
+
+  return busiestFirst(stops, departures)
+
+// The stations in the order to plan them with the connection scan
+export val connectionScanOrder = (stops: StopID[], gtfs: GtfsData): StopID[] =>
+  val connections = gtfs["connections"]
+  val codes = gtfs["stopTable"]["codes"]
+  val counts = arrayAllocateFilled(codes.length(), 0)
+
+  range(0, connections["length"]).for(c =>
+    val station = connections["departureStation"][c]
+    counts[station] = counts[station] + 1
+  )
+
+  val departures: { StopID: Int32 } = {}
+  range(0, codes.length()).for(station => departures[codes[station]] = counts[station])
+
+  return busiestFirst(stops, departures)
