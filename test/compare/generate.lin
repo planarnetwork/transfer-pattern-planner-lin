@@ -34,9 +34,18 @@ val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, date: Date, w
   val next = shared([0])
   val stops = stations()
   val boundaries = partitionBoundaries(stops, 256)
-  val results = parallel(
-    range(0, workers).map(id => () => runWorker(createQuery(timetable), stops, next, date, workDir, id, boundaries))
-  )
+  val results = parallel(range(0, workers).map(id =>
+    () =>
+      runWorker(
+        _ => createQuery(timetable),
+        [stops],
+        next,
+        [date],
+        [workDir],
+        id,
+        boundaries
+      )
+  ))
   val failure = results.find(result => result is Error)
   if failure is Error then
     return failure

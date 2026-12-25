@@ -2,7 +2,8 @@
 //
 // The workers are threads that read one frozen timetable, so each is given a query over it rather
 // than a feed to build one from. They take the stations from a counter they share, so a thread
-// that draws quick stations plans more of them.
+// that draws quick stations plans more of them. With several dates the counter runs through every
+// station of one date and then of the next, so a worker writes one date's patterns at a time.
 //
 // Its patterns go to files of its own, dealt by leading station, which the run merges once every
 // station is done. Folding them into a tree needs all of them in order, so a worker cannot do that
@@ -28,18 +29,32 @@ val take = (next: Shared<Int32[]>): Int32 =>
     return taken
   )
 
-// Plan stations until none are left, writing their patterns to the output file
-export val runWorker = (query: PatternQuery, stops: StopID[], next: Shared<Int32[]>, date: Date, directory: String, worker: Int32, boundaries: String[]): Null | Error =>
-  val patterns = createTransferPatternFile(directory, worker, boundaries)
+// Plan stations until none are left, writing each date's patterns to the directory of that date.
+// `stops` holds the stations of each date in the order to plan them.
+export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], next: Shared<Int32[]>, dates: Date[], directories: String[], worker: Int32, boundaries: String[]): Null | Error =>
+  val stations = stops[0].length()
+  var day = 0
+  var query = queryFor(day)
+  var patterns = createTransferPatternFile(directories[day], worker, boundaries)
 
   var failure: Error | Null = null
 
   while(() =>
     val i = take(next)
-    if i >= stops.length() then
+    if i >= stations * dates.length() then
       return false
 
-    val lines = query["plan"](stops[i], date)
+    if i / stations != day then
+      val written = patterns.close()
+      if written is Error then
+        failure = written
+        return false
+
+      day = i / stations
+      query = queryFor(day)
+      patterns = createTransferPatternFile(directories[day], worker, boundaries)
+
+    val lines = query["plan"](stops[day][i % stations], dates[day])
     if lines is Error then
       failure = lines
       return false
@@ -50,7 +65,7 @@ export val runWorker = (query: PatternQuery, stops: StopID[], next: Shared<Int32
       return false
 
     if (i + 1) % REPORT_EVERY == 0 then
-      print("  [${i + 1} of ${stops.length()}]")
+      print("  [${i + 1} of ${stations * dates.length()}]")
 
     return true
   )

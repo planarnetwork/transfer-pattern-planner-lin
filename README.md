@@ -38,6 +38,8 @@ lin build src/cli/transfer-patterns.lin -o transfer-patterns
 
 That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine has cores.
 
+The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on.
+
 Raptor finds them by default. `--algorithm=csa` uses the connection scan algorithm instead:
 
 ```
