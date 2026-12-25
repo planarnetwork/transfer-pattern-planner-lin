@@ -1,27 +1,30 @@
 // Folds the files the workers wrote into one.
 //
-// The patterns have to be in order to be folded into a tree, and there are too many of them to
-// sort at once. They are dealt into a file per leading station first, which is a sort of the first
-// station and leaves each file small enough to sort on its own; reading those files back in order
-// then gives the whole run in order without ever holding all of it.
+// The patterns have to be in order to be folded into a tree, and there are too many of them to sort
+// at once. The workers have already dealt them into ranges of leading station, so threads take a
+// range at a time and sort and front code it, and reading the ranges back in order gives the whole
+// run in order.
 //
-// The same pattern is found twice, once from each end of the journey, so sorting a file is also
+// The same pattern is found twice, once from each end of the journey, so sorting a range is also
 // where the duplicates go.
 //
-// The output is gzip, there being no brotli in Lin's standard library. The inputs are read as
-// streams, so none of them is held whole.
+// The output is one gzip member, which is all the original's reader accepts, so it is compressed by
+// one thread, taking each range as soon as it is ready.
+//
+// The output is gzip, there being no brotli in Lin's standard library.
 
-import { length } from "std/array"
+import { push, length, sortBy, arrayAllocateFilled } from "std/array"
 import { error } from "std/object"
-import { for, map, findMap } from "std/iter"
-import { join, substringBytes } from "std/string"
-import { join as joinPath } from "std/path"
-import { writeFile, appendFile, rm, stat } from "std/fs"
-import { readStream, lines, writeStream, drain } from "std/stream"
-import { gunzip, gzip } from "std/compress"
+import { for, map, range, count, take, while } from "std/iter"
+import { join, split } from "std/string"
+import { readFile, writeFile, readFileBytes, rm, stat, exists } from "std/fs"
+import { writeStream, drain } from "std/stream"
+import { gzip } from "std/compress"
+import { shared, withLock, async, await, parallel } from "std/async"
+import { sleep } from "std/time"
 import { createFrontCoder, code } from "../pattern/format/front-coder"
-import { CODE_WIDTH, compressionFor, workFileName } from "../pattern/format/pattern-format"
-import { LineBuckets, createLineBuckets, addLine, close, sortedLines } from "./line-buckets"
+import { compressionFor } from "../pattern/format/pattern-format"
+import { partitionFile } from "./pattern-partitions"
 
 export type TransferPatternMerge = { "workDir": String }
 
@@ -35,67 +38,139 @@ export type MergedPatterns = {
 export val createTransferPatternMerge = (workDir: String): TransferPatternMerge =>
   { "workDir": workDir }
 
-val bucketFile = (merger: TransferPatternMerge, bucket: String): String =>
-  joinPath([merger["workDir"], "patterns-${workFileName(bucket)}.txt"])
+val codedFile = (directory: String, partition: Int32): String =>
+  "${directory}/coded-${partition}.txt"
 
-// Deal every line into the file for the station it starts from, and return those stations in
-// order, which is the order their patterns belong in.
-//
-// A bucket is the whole station rather than its first letter. Every line in it begins with that
-// station, so the buckets still concatenate in order.
-val dealOut = (buckets: LineBuckets, inputs: String[]): String[] | Error =>
-  val failure = inputs.findMap(input =>
-    readStream(input)
-      .gunzip()
-      .lines()
-      .for(line =>
-        if line != "" then
-          buckets.addLine(line.substringBytes(0, CODE_WIDTH), line)
-      )
+// Sort one range of what the workers wrote and front code it, returning how many patterns it holds
+val mergePartition = (directory: String, partition: Int32, workers: Int32): Int32 | Error =>
+  val lines: String[] = []
+  var failure: Error | Null = null
+
+  range(0, workers).for(worker =>
+    val file = partitionFile(directory, partition, worker)
+    if exists(file) then
+      val text = readFile(file)
+      if text is Error then
+        failure = text
+      else
+        text
+          .split("\n")
+          .for(line =>
+            if line != "" then lines.push(line)
+          )
+
+      rm(file, null)
   )
-  return failure ?? buckets.close()
 
-// Write the patterns of each bucket, front coded, and return how many there are
-val writeBuckets = (buckets: LineBuckets, names: String[], plain: String): Int32 | Error =>
-  val emptied = writeFile(plain, "")
-  if emptied is Error then
-    return emptied
+  if failure != null then
+    return failure
 
+  // sorted, the copies of a pattern are next to each other
+  val coder = createFrontCoder()
+  val coded: String[] = []
+  lines
+    .sortBy(line => line)
+    .for(line =>
+      if line != coder["previous"] then coded.push("${coder.code(line)}\n")
+    )
+  val written = writeFile(codedFile(directory, partition), coded.join(""))
+
+  return if written is Error then written else coded.length()
+
+val isReady = (ready: Shared<Int32[]>, partition: Int32): Boolean =>
+  ready.withLock(flags => flags[partition] == 1)
+
+val markReady = (ready: Shared<Int32[]>, partition: Int32): Null =>
+  ready.withLock(flags => flags[partition] = 1)
+
+// Sort ranges until none are left, and return how many patterns they held
+val mergeRanges = (directory: String, partitions: Int32, workers: Int32, next: Shared<Int32[]>, ready: Shared<Int32[]>): Int32 | Error =>
   var total = 0
-  val failure = names.findMap(name =>
-    val patterns = buckets.sortedLines(name)
-    if patterns is Error then
-      return patterns
+  var failure: Error | Null = null
 
-    total = total + patterns.length()
-    // a coder per bucket: the buckets are written in order, but each starts a run of its own
-    val coder = createFrontCoder()
-    return appendFile(plain, "${patterns.map(line => coder.code(line)).join("\n")}\n")
+  while(() =>
+    val partition = next.withLock(cell =>
+      val taken = cell[0]
+      cell[0] = taken + 1
+      return taken
+    )
+    if partition >= partitions then
+      return false
+
+    val found = mergePartition(directory, partition, workers)
+    if found is Error then
+      failure = found
+    else
+      total = total + found
+
+    markReady(ready, partition)
+    return true
   )
+
   return failure ?? total
 
-// Merge the given files into one, and return how many patterns it holds. The output has to be
-// named `.gz`.
-export val merge = (merger: TransferPatternMerge, inputs: String[], output: String): MergedPatterns | Error =>
+// Compress the coded ranges in order, waiting for each to be written
+val compress = (directory: String, partitions: Int32, ready: Shared<Int32[]>, output: String): Null | Error =>
+  var failure: Error | Null = null
+
+  val chunks = count(0)
+    .take(partitions)
+    .map(partition =>
+      while(() =>
+        if isReady(ready, partition) then
+          return false
+
+        sleep(2)
+        return true
+      )
+
+      val empty: UInt8[] = []
+      val file = codedFile(directory, partition)
+      val bytes = readFileBytes(file)
+      if bytes is Error then
+        failure = bytes
+        return empty
+
+      rm(file, null)
+      return bytes
+    )
+  val written = drain(chunks.gzip().writeStream(output))
+
+  return failure ?? written
+
+// Merge the files the workers wrote into the output, on as many threads as given and one more to
+// compress, and return how many patterns it holds. The output has to be named `.gz`.
+export val merge = (merger: TransferPatternMerge, partitions: Int32, workers: Int32, output: String, threads: Int32 = 1): MergedPatterns | Error =>
   if compressionFor(output) != "gzip" then
     return error("Transfer patterns can only be written as gzip, so ${output} has to end .gz")
 
-  val buckets = createLineBuckets(bucket => merger.bucketFile(bucket))
-  val names = buckets.dealOut(inputs)
-  if names is Error then
-    return names
+  val directory = merger["workDir"]
+  val next = shared([0])
+  val ready = shared(arrayAllocateFilled(partitions, 0))
+  val compressing = async(() => compress(directory, partitions, ready, output))
+  val results = parallel(
+    range(0, threads).map(i => () => mergeRanges(directory, partitions, workers, next, ready))
+  )
 
-  val plain = joinPath([merger["workDir"], "patterns-merged.txt"])
-  val total = buckets.writeBuckets(names, plain)
-  names.for(name => rm(merger.bucketFile(name), null))
-  if total is Error then
-    rm(plain, null)
-    return total
+  // a range whose thread faulted is never marked, and the compressor would wait for it for ever
+  range(0, partitions).for(partition => markReady(ready, partition))
+  val compressed = await(compressing)
 
-  val written = drain(readStream(plain).gzip().writeStream(output))
-  rm(plain, null)
-  if written is Error then
-    return written
+  var total = 0
+  var failure: Error | Null = null
+  results.for(result =>
+    if result is Error then
+      failure = result
+    else
+      total = total + result
+  )
+
+  if failure != null then
+    return failure
+
+  if compressed is Error then
+    return compressed
 
   val size = stat(output)
+
   return if size is Error then size else { "patterns": total, "bytes": size["size"] }

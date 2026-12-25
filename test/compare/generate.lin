@@ -5,7 +5,7 @@
 //   ./generate <gtfs.zip> 2027-01-12 raptor|csa <workers> <out.gz>
 
 import { map, find, range } from "std/iter"
-import { join as joinPath } from "std/path"
+import { length } from "std/array"
 import { print, printErr, args, exit } from "std/io"
 import { shared, frozen, parallel } from "std/async"
 import { tempDir, rm } from "std/fs"
@@ -20,6 +20,7 @@ import { createStringResults } from "../../src/generate/string-results"
 import { createTransferPatternQuery, toPatternQuery } from "../../src/generate/transfer-pattern-query"
 import { createConnectionScanPatternQuery, toPatternQuery as toScanPatternQuery } from "../../src/generate/connection-scan-pattern-query"
 import { createTransferPatternMerge, merge } from "../../src/generate/transfer-pattern-merge"
+import { partitionBoundaries } from "../../src/generate/pattern-partitions"
 import { shareTimetable } from "../../src/generate/shared-timetable"
 import { runWorker } from "../../src/cli/transfer-pattern-worker"
 import { stations } from "./queries"
@@ -32,10 +33,19 @@ val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, date: Date, w
   var started = now()
   val next = shared([0])
   val stops = stations()
-  val parts = range(0, workers).map(id => joinPath([workDir, "worker-${id}.gz"]))
-  val results = parallel(
-    parts.map(part => () => runWorker(createQuery(timetable), stops, next, date, part))
-  )
+  val boundaries = partitionBoundaries(stops, 256)
+  val results = parallel(range(0, workers).map(id =>
+    () =>
+      runWorker(
+        _ => createQuery(timetable),
+        [stops],
+        next,
+        [date],
+        [workDir],
+        id,
+        boundaries
+      )
+  ))
   val failure = results.find(result => result is Error)
   if failure is Error then
     return failure
@@ -43,7 +53,7 @@ val generate = <T>(timetable: T, createQuery: (T) => PatternQuery, date: Date, w
   printErr("plan: ${elapsed(started)}ms")
   started = now()
 
-  val merged = createTransferPatternMerge(workDir).merge(parts, output)
+  val merged = createTransferPatternMerge(workDir).merge(boundaries.length() + 1, workers, output, workers)
   rm(workDir, { "recursive": true })
   if merged is Error then
     return merged

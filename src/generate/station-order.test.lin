@@ -1,0 +1,33 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { toGtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { feed, st, t, tf } from "../../test/unit/generate/util"
+import { connectionScanOrder } from "./station-order"
+
+val TRIPS = [
+  t("1", [
+    st("BBB", null, 1000),
+    st("AAA", 1100, null)
+  ]),
+  t("2", [
+    st("CCC", null, 1000),
+    st("AAA", 1100, null)
+  ]),
+  t("3", [
+    st("CCC", null, 1200),
+    st("AAA", 1300, null)
+  ])
+]
+
+val ordered = (stops: String[]): String[] =>
+  val gtfs = toGtfsData(feed(TRIPS, { "DDD": [tf("DDD", "CCC", 60)] }))
+  return if gtfs is Error then [gtfs["message"]] else connectionScanOrder(stops, gtfs)
+
+run(suite("StationOrder", [
+  test("puts the station with most departures first", () =>
+    [expect(ordered(["AAA", "BBB", "CCC"])).toBe(["CCC", "BBB", "AAA"])]
+  ),
+
+  test("counts the departures a footpath away", () =>
+    [expect(ordered(["BBB", "DDD"])).toBe(["DDD", "BBB"])]
+  )
+]))

@@ -1,0 +1,43 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { map } from "std/iter"
+import { Date } from "std/datetime"
+import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+import { parseDates, datedOutput } from "./pattern-dates"
+
+val numbers = (text: String): Int32[] =>
+  val dates = parseDates(text)
+  return if dates is Error then [] else dates.map(date => getDateNumber(date))
+
+val DATE: Date = {
+  "year": 2027,
+  "month": 1,
+  "day": 5
+}
+
+run(suite("PatternDates", [
+  test("reads one date", () =>
+    [expect(numbers("2027-01-05")).toBe([20270105])]
+  ),
+
+  test("reads a list of dates", () =>
+    [expect(numbers("2027-01-05,2027-01-09")).toBe([20270105, 20270109])]
+  ),
+
+  test("reads a range across the end of a month", () =>
+    [
+      expect(numbers("2027-01-30..2027-02-02")).toBe([20270130, 20270131, 20270201, 20270202])
+    ]
+  ),
+
+  test("refuses a range that ends before it starts", () =>
+    [expect(numbers("2027-01-05..2027-01-04")).toBe([])]
+  ),
+
+  test("leaves the output of a single date as it is", () =>
+    [expect(datedOutput("patterns.gz", DATE, 1)).toBe("patterns.gz")]
+  ),
+
+  test("names the file of each of several dates", () =>
+    [expect(datedOutput("patterns.gz", DATE, 2)).toBe("patterns-2027-01-05.gz")]
+  )
+]))

@@ -38,6 +38,8 @@ lin build src/cli/transfer-patterns.lin -o transfer-patterns
 
 That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine has cores.
 
+The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on.
+
 Raptor finds them by default. `--algorithm=csa` uses the connection scan algorithm instead:
 
 ```
@@ -108,6 +110,15 @@ The GB rail feed of 17 December 2026, the patterns of the 30 stations the querie
 | raptor: merge 500,233 patterns | 0.65s | 0.31s | 0.66s | 0.32s |
 | raptor: total | 28.3s | 23.3s | 9.2s | 6.0s |
 | raptor: peak memory | 0.68GB | 0.34GB | 1.82GB | 0.34GB |
+
+The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same machine, the best run of each with other work running:
+
+| whole feed | patterns | plan | merge | total | peak memory |
+|---|---|---|---|---|---|
+| raptor | 35,340,055 | 19s | 2.7s | 23s | 1.6GB |
+| csa | 36,939,261 | 17s | 2.6s | 20s | 1.6GB |
+
+Several dates share the load of the feed: Raptor took 62s for three.
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|

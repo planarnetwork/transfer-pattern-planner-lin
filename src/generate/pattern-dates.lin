@@ -1,0 +1,66 @@
+// The dates to generate patterns for, and what each date's file is called.
+
+import { push, length } from "std/array"
+import { while, tryMap } from "std/iter"
+import { error } from "std/object"
+import { split, contains, endsWith, substringBytes, lengthBytes, padStart, toString } from "std/string"
+import { Date, parseIsoDate } from "std/datetime"
+import { addDays, getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
+
+val dateOf = (number: Int32): Date =>
+  {
+    "year": number / 10000,
+    "month": number / 100 % 100,
+    "day": number % 100
+  }
+
+// Every date from the first to the last
+val datesBetween = (from: Date, to: Date): Date[] =>
+  val last = getDateNumber(to)
+  val dates: Date[] = []
+  var next = getDateNumber(from)
+
+  while(() =>
+    if next > last then
+      return false
+
+    dates.push(dateOf(next))
+    next = addDays(next, 1)
+    return true
+  )
+
+  return dates
+
+// A date, a list of them separated by commas, or a range written first..last
+export val parseDates = (text: String): Date[] | Error =>
+  if !text.contains("..") then
+    return text.split(",").tryMap(date => parseIsoDate(date))
+
+  val ends = text.split("..").tryMap(date => parseIsoDate(date))
+  if ends is Error then
+    return ends
+
+  if ends.length() != 2 then
+    return error("A range of dates is written first..last, not ${text}")
+
+  val dates = datesBetween(ends[0], ends[1])
+
+  return if dates.length() == 0 then
+    error("The range ${text} ends before it starts")
+  else
+    dates
+
+val twoDigits = (number: Int64): String => number.toString().padStart(2, "0")
+
+// The file of one date: the output itself for a single date, and otherwise the output with the date
+// before its extension
+export val datedOutput = (output: String, date: Date, dates: Int32): String =>
+  if dates == 1 then
+    return output
+
+  val base = if output.endsWith(".gz") then
+    output.substringBytes(0, output.lengthBytes() - 3)
+  else
+    output
+
+  return "${base}-${date["year"]}-${twoDigits(date["month"])}-${twoDigits(date["day"])}.gz"

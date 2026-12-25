@@ -1,0 +1,35 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { push, length } from "std/array"
+import { map, range, filter } from "std/iter"
+import { partitionBoundaries, partitionOf } from "./pattern-partitions"
+
+val STOPS = [
+  "HHH",
+  "AAA",
+  "GGG",
+  "BBB",
+  "FFF",
+  "CCC",
+  "EEE",
+  "DDD"
+]
+
+run(suite("PatternPartitions", [
+  test("cuts the stations in order, fewer to the ranges at the front", () =>
+    [expect(partitionBoundaries(STOPS, 4)).toBe(["CCC", "DDD", "FFF"])]
+  ),
+
+  test("has no boundaries for a single range", () =>
+    [expect(partitionBoundaries(STOPS, 1)).toBe([])]
+  ),
+
+  test("has no more ranges than stations", () =>
+    [expect(partitionBoundaries(["AAA", "BBB"], 256).length() < 2).toBe(true)]
+  ),
+
+  test("puts a station in the range its boundary opens", () =>
+    val boundaries = ["CCC", "DDD", "FFF"]
+    val found = ["AAA", "CCB", "CCC", "DDD", "EEE", "ZZZ"].map(station => partitionOf(boundaries, station))
+    return [expect(found).toBe([0, 0, 1, 2, 2, 3])]
+  )
+]))

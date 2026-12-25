@@ -1,36 +1,78 @@
-// Writes transfer patterns to a gzip file, one line per pattern.
+// Writes the transfer patterns one worker finds, dealt into a plain file for each range of leading
+// stations for TransferPatternMerge to sort.
 //
-// The lines are not in any order, since a station is planned whenever a worker gets to it, and
-// they are not yet folded into a tree: that needs every pattern the run finds, so it is left to
-// TransferPatternMerge once the last station is done.
-//
-// Lin's streams are pulled rather than written to, so the lines are collected in a plain file
-// beside the output and compressed when the file is closed.
+// The lines are not in any order, since a station is planned whenever a worker gets to it. They are
+// held and written a batch at a time: writing each station's lines to every range it touches costs
+// far more than the lines do.
 
-import { length } from "std/array"
-import { join } from "std/string"
-import { writeFile, appendFile, rm } from "std/fs"
-import { readStream, writeStream, drain } from "std/stream"
-import { gzip } from "std/compress"
+import { push, length, arrayAllocateFilled } from "std/array"
+import { for, map, range, findMap } from "std/iter"
+import { join, substringBytes, startsWith } from "std/string"
+import { appendFile } from "std/fs"
+import { CODE_WIDTH } from "../pattern/format/pattern-format"
+import { partitionOf, partitionFile } from "./pattern-partitions"
 
-export type TransferPatternFile = { "file": String, "plain": String }
+// How many lines are held before they are written
+val BATCH = 50000
 
-export val createTransferPatternFile = (file: String): TransferPatternFile | Error =>
-  val plain = "${file}.plain"
-  val started = writeFile(plain, "")
-  return if started is Error then started else { "file": file, "plain": plain }
+export type TransferPatternFile = {
+  "directory": String,
+  "worker": Int32,
+  "boundaries": String[],
+  // the lines held for each range
+  "lines": String[][],
+  "held": Int32
+}
+
+val emptyRanges = (count: Int32): String[][] =>
+  range(0, count).map(i =>
+    val lines: String[] = []
+    return lines
+  )
+
+export val createTransferPatternFile = (directory: String, worker: Int32, boundaries: String[]): TransferPatternFile =>
+  {
+    "directory": directory,
+    "worker": worker,
+    "boundaries": boundaries,
+    "lines": emptyRanges(boundaries.length() + 1),
+    "held": 0
+  }
+
+val flush = (patterns: TransferPatternFile): Null | Error =>
+  val failure = range(0, patterns["lines"].length()).findMap(partition =>
+    val lines = patterns["lines"][partition]
+    if lines.length() == 0 then
+      return null
+
+    val file = partitionFile(patterns["directory"], partition, patterns["worker"])
+    return appendFile(file, "${lines.join("\n")}\n")
+  )
+
+  patterns["lines"] = emptyRanges(patterns["boundaries"].length() + 1)
+  patterns["held"] = 0
+
+  return failure
 
 // Write the lines of one station's patterns
 export val store = (patterns: TransferPatternFile, lines: String[]): Null | Error =>
-  if lines.length() == 0 then
-    return null
+  val boundaries = patterns["boundaries"]
+  // lines of one leading station tend to follow one another
+  var station = ""
+  var partition = 0
 
-  return appendFile(patterns["plain"], "${lines.join("\n")}\n")
+  lines.for(line =>
+    if station == "" || !line.startsWith(station) then
+      station = line.substringBytes(0, CODE_WIDTH)
+      partition = partitionOf(boundaries, station)
 
-// Finish the file. Nothing has reached the output until this returns.
+    patterns["lines"][partition].push(line)
+  )
+
+  patterns["held"] = patterns["held"] + lines.length()
+
+  return if patterns["held"] >= BATCH then flush(patterns) else null
+
+// Finish the files. The last lines have not reached them until this returns.
 export val close = (patterns: TransferPatternFile): Null | Error =>
-  val written = drain(readStream(patterns["plain"]).gzip().writeStream(patterns["file"]))
-  if written is Error then
-    return written
-
-  return rm(patterns["plain"], null)
+  flush(patterns)
