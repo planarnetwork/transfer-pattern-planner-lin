@@ -4,12 +4,13 @@
 //     ./transfer-patterns gtfs.zip 2026-12-17 [transfer-patterns.gz] [--algorithm=csa]
 //
 // Several dates are given as a list, 2026-12-17,2026-12-19, or a range, 2026-12-17..2026-12-23.
-// Each gets a file of its own, named transfer-patterns-2026-12-17.gz and so on.
+// Each gets a file of its own, named transfer-patterns-2026-12-17.gz and so on, or with --combine
+// they share one file holding the patterns of them all.
 //
 // The feed is read once, and each date's timetable is built and frozen for every worker thread to
 // read. WORKERS sets how many threads there are.
 
-import { push, length } from "std/array"
+import { push, length, contains } from "std/array"
 import { for, map, filter, find, range, tryMap } from "std/iter"
 import { startsWith, split } from "std/string"
 import { args, exit, print, printErr } from "std/io"
@@ -37,10 +38,10 @@ import { createTransferPatternMerge, merge } from "../generate/transfer-pattern-
 import { partitionBoundaries } from "../generate/pattern-partitions"
 import { shareTimetable } from "../generate/shared-timetable"
 import { raptorOrder, connectionScanOrder } from "../generate/station-order"
-import { parseDates, datedOutput } from "../generate/pattern-dates"
+import { parseDates, outputFiles } from "../generate/pattern-dates"
 import { runWorker } from "./transfer-pattern-worker"
 
-val USAGE = "Please specify a GTFS file and a date, dates or range of dates, and optionally where to write the patterns, which has to end .gz. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
+val USAGE = "Please specify a GTFS file and a date, dates or range of dates, and optionally where to write the patterns, which has to end .gz. --combine writes one file of the patterns of all the dates. --algorithm=csa scans for them with the connection scan algorithm rather than raptor."
 
 // Reads stops.txt on its own rather than loading the whole feed, since the stop ids are all this
 // needs and the rest of a feed is expensive to build. stop_timezone is read directly because the
@@ -90,8 +91,9 @@ val PARTITIONS = 256
 val MERGE_THREADS = 16
 
 // Plan every stop of every date on as many threads, each writing its own files, and merge the files
-// of each date
-val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], output: String): Null | Error =>
+// into each output. Dates that are combined are written to one directory, so that the one merge
+// drops the patterns they share.
+val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: StopID[][], dates: Date[], output: String, combine: Boolean): Null | Error =>
   val asked = getEnv("WORKERS")
   val wanted = if asked == null then cpuCount() - 2 else parseInt32(asked)
   val jobs = stops[0].length() * dates.length()
@@ -102,9 +104,12 @@ val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: Sto
     "Planning ${stops[0].length()} stops on ${dates.length()} dates with ${workers} workers"
   )
 
-  val workDirs = dates.tryMap(_ => tempDir())
+  val files = outputFiles(output, dates, combine)
+  val workDirs = files.tryMap(_ => tempDir())
   if workDirs is Error then
     return workDirs
+
+  val directories = range(0, dates.length()).map(day => workDirs[if combine then 0 else day])
 
   val started = now()
   val next = shared([0])
@@ -116,7 +121,7 @@ val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: Sto
         stops,
         next,
         dates,
-        workDirs,
+        directories,
         id,
         boundaries
       )
@@ -128,14 +133,13 @@ val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: Sto
   print("Planned in ${elapsed(started)}ms")
 
   val mergeThreads = if workers < MERGE_THREADS then workers else MERGE_THREADS
-  val merges = range(0, dates.length()).tryMap(day =>
-    val file = datedOutput(output, dates[day], dates.length())
-    print("Merging into ${file}")
+  val merges = range(0, files.length()).tryMap(i =>
+    print("Merging into ${files[i]}")
 
     val merging = now()
-    val merged = createTransferPatternMerge(workDirs[day]).merge(boundaries.length() + 1, workers, file, mergeThreads)
+    val merged = createTransferPatternMerge(workDirs[i]).merge(boundaries.length() + 1, workers, files[i], mergeThreads)
     print("Merged in ${elapsed(merging)}ms")
-    rm(workDirs[day], { "recursive": true })
+    rm(workDirs[i], { "recursive": true })
     if merged is Error then
       return merged
 
@@ -147,7 +151,7 @@ val generate = <T>(timetables: T[], createQuery: (T) => PatternQuery, stops: Sto
     return merges
 
 // Read the feed once and build the network of each date from it
-val generateWithRaptor = (filename: String, dates: Date[], stops: StopID[], output: String): Null | Error =>
+val generateWithRaptor = (filename: String, dates: Date[], stops: StopID[], output: String, combine: Boolean): Null | Error =>
   val feed = loadGTFS(filename)
   if feed is Error then
     return feed
@@ -169,10 +173,11 @@ val generateWithRaptor = (filename: String, dates: Date[], stops: StopID[], outp
     timetable => createTransferPatternQuery(timetable, () => createStringResults()).toPatternQuery(),
     networks.map(network => raptorOrder(stops, network)),
     dates,
-    output
+    output,
+    combine
   )
 
-val generateWithConnectionScan = (filename: String, dates: Date[], stops: StopID[], output: String): Null | Error =>
+val generateWithConnectionScan = (filename: String, dates: Date[], stops: StopID[], output: String, combine: Boolean): Null | Error =>
   val gtfs = loadGtfs(filename)
   if gtfs is Error then
     return gtfs
@@ -189,10 +194,11 @@ val generateWithConnectionScan = (filename: String, dates: Date[], stops: StopID
     timetable => createConnectionScanPatternQuery(timetable).toScanPatternQuery(),
     timetables.map(timetable => connectionScanOrder(stops, timetable)),
     dates,
-    output
+    output,
+    combine
   )
 
-val generateFrom = (filename: String, dateString: String, output: String, algorithm: String): Null | Error =>
+val generateFrom = (filename: String, dateString: String, output: String, algorithm: String, combine: Boolean): Null | Error =>
   val dates = parseDates(dateString)
   if dates is Error then
     return dates
@@ -204,9 +210,9 @@ val generateFrom = (filename: String, dateString: String, output: String, algori
   print("Loading ${filename}")
 
   return if algorithm == "csa" then
-    generateWithConnectionScan(filename, dates, stops, output)
+    generateWithConnectionScan(filename, dates, stops, output, combine)
   else
-    generateWithRaptor(filename, dates, stops, output)
+    generateWithRaptor(filename, dates, stops, output, combine)
 
 val arguments = args()
 val positionals = arguments.filter(arg => !arg.startsWith("--"))
@@ -220,7 +226,13 @@ else if positionals.length() < 2 then
   print(USAGE)
 else
   val output = if positionals.length() > 2 then positionals[2] else "transfer-patterns.gz"
-  val result = generateFrom(positionals[0], positionals[1], output, algorithm)
+  val result = generateFrom(
+    positionals[0],
+    positionals[1],
+    output,
+    algorithm,
+    arguments.contains("--combine")
+  )
   if result is Error then
     printErr(result["message"])
     exit(1)

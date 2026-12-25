@@ -38,7 +38,15 @@ lin build src/cli/transfer-patterns.lin -o transfer-patterns
 
 That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine has cores.
 
-The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on.
+The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on. With `--combine` they share one file, which holds each pattern of any of the dates once.
+
+**Give it a weekday, a Saturday and a Sunday**, combined, if the file is to plan more than one day:
+
+```
+./transfer-patterns gtfs.zip 2026-12-17,2026-12-19,2026-12-20 transfer-patterns.gz --combine
+```
+
+The trains of a weekend take routes a weekday's patterns do not have, and with Raptor's patterns that matters more, for the reasons below.
 
 Raptor finds them by default. `--algorithm=csa` uses the connection scan algorithm instead:
 
@@ -65,7 +73,7 @@ The original searches a day from one station by searching from a departure time,
 A journey left out therefore has one in its place that leaves no earlier, arrives no later and takes no more legs. Checked from every station of the GB rail feed for Thursday 17, Saturday 19 and Sunday 20 December 2026, this held for every journey the original's search finds, with two qualifications:
 
 - Over half are matched only by an equal journey: the same times and number of legs, by another route. Only one of the equals is found, so a pattern that is as good as another may be missing.
-- A journey made wholly on foot has no departure time of its own. A few (8, 114 and 216 on the three days) are matched by a walk taking no longer, dated to another time of day.
+- A journey made wholly on foot has no departure time of its own. A few (8, 114 and 216 on the three days) are matched only by a walk found for another time of day, which is open at this one and takes no longer.
 
 That holds for the day the file was generated for. Planning another day from it can lose journeys that have nothing as good, with either search. Here are the journeys lost that way by the 24 queries of raptor's `test/performance.ts`, at four times on seven dates from 17 December to 14 February, against the file the original's search would write for Thursday 17, Saturday 19 and Sunday 20 December combined:
 
@@ -76,7 +84,7 @@ That holds for the day the file was generated for. Planning another day from it 
 | the original's search, three days | 51,678,679 | 95MB | none, by definition |
 | range Raptor, three days | 46,529,874 | 87MB | 31 |
 
-The losses are all on weekend dates. The three days of range Raptor lose none of the journeys that one day of the original's search finds. The command writes a file per date and does not combine them.
+The losses are all on weekend dates, and three days do not remove them: range Raptor's three days still lose 31 of the 10,902. They lose none of the journeys that one day of the original's search finds.
 
 The range search also finds patterns the original's does not, from stations where the original gives up early: it takes a search's next departure time from what that search reached, so a station whose first footpath opens later in the day (ASM in this feed) gets no patterns at all from the original.
 

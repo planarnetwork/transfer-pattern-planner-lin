@@ -1,7 +1,7 @@
 // The dates to generate patterns for, and what each date's file is called.
 
 import { push, length } from "std/array"
-import { while, tryMap } from "std/iter"
+import { while, map, tryMap } from "std/iter"
 import { error } from "std/object"
 import { split, contains, endsWith, substringBytes, lengthBytes, padStart, toString } from "std/string"
 import { Date, parseIsoDate } from "std/datetime"
@@ -64,3 +64,10 @@ export val datedOutput = (output: String, date: Date, dates: Int32): String =>
     output
 
   return "${base}-${date["year"]}-${twoDigits(date["month"])}-${twoDigits(date["day"])}.gz"
+
+// The files to write: one for all the dates if they are combined, and otherwise one for each
+export val outputFiles = (output: String, dates: Date[], combine: Boolean): String[] =>
+  if combine then
+    return [output]
+
+  return dates.map(date => datedOutput(output, date, dates.length()))
