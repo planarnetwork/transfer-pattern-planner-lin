@@ -84,8 +84,34 @@ run(suite("TransferPatternQuery", [
     return [expect(lines.includes("AAABBBCCCDDD")).toBe(true)]
   ),
 
-  // a path made only of footpaths, which has no departure for the next scan to start after
-  test("keeps scanning the day after a pattern that ends with a transfer", () =>
+  // the change at CCC sets off earlier than the direct train and arrives after it
+  test("leaves out a journey that a later departure beats", () =>
+    val lines = planned([
+      t("1", [
+        st("AAA", null, 1000),
+        st("CCC", 1030, null)
+      ]),
+      t("2", [
+        st("CCC", null, 1100),
+        st("BBB", 1400, null)
+      ]),
+      t("3", [
+        st("AAA", null, 1200),
+        st("BBB", 1300, null)
+      ])
+    ])
+    return [expect(lines).toBe(["AAABBB", "AAACCC"])]
+  ),
+
+  test("plans from a station with no departures over a footpath that opens later", () =>
+    val trips = [t("1", [st("BBB", null, 30000), st("CCC", 31000, null)])]
+    val opensLater = { ...tf("AAA", "BBB", 60), "startTime": 21600 }
+    return [
+      expect(planned(trips, { "AAA": [opensLater] })).toBe(["AAABBB", "AAABBBCCC"])
+    ]
+  ),
+
+  test("finds the journeys of departures after a pattern walked the whole way", () =>
     val lines = planned(footpathEnd, { "AAA": [tf("AAA", "DDD", 60)] })
     return [
       expect(lines.includes("AAABBB")).toBe(true),

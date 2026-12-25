@@ -2,7 +2,7 @@ import { expect, toBe, test, suite, run } from "std/test"
 import { map } from "std/iter"
 import { Date } from "std/datetime"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
-import { parseDates, datedOutput } from "./pattern-dates"
+import { parseDates, datedOutput, outputFiles } from "./pattern-dates"
 
 val numbers = (text: String): Int32[] =>
   val dates = parseDates(text)
@@ -39,5 +39,17 @@ run(suite("PatternDates", [
 
   test("names the file of each of several dates", () =>
     [expect(datedOutput("patterns.gz", DATE, 2)).toBe("patterns-2027-01-05.gz")]
+  ),
+
+  test("writes a file for each date", () =>
+    val dates: Date[] = [DATE, { ...DATE, "day": 9 }]
+    return [
+      expect(outputFiles("patterns.gz", dates, false)).toBe(["patterns-2027-01-05.gz", "patterns-2027-01-09.gz"])
+    ]
+  ),
+
+  test("writes one file for dates that are combined", () =>
+    val dates: Date[] = [DATE, { ...DATE, "day": 9 }]
+    return [expect(outputFiles("patterns.gz", dates, true)).toBe(["patterns.gz"])]
   )
 ]))

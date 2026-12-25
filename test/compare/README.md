@@ -3,7 +3,9 @@ Comparison with transfer-pattern-planner
 
 `generate.mjs` and `generate.lin` find the patterns of the same stations, those the queries start
 from, with the original and with the port, by either algorithm. The merged files are gzip, front
-coded and sorted, so two that hold the same patterns decompress to the same bytes.
+coded and sorted, so two that hold the same patterns decompress to the same bytes. The connection
+scan's do. Raptor's do not, since the port searches with range Raptor and finds fewer: the README
+says which.
 
 `journeys.mjs` and `journeys.lin` plan the queries of raptor's `test/performance.ts` from one pattern
 file, on three dates at four times, with and without the multiple criteria filter, and write every

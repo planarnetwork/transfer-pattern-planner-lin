@@ -1,27 +1,27 @@
-// Uses the Raptor algorithm to perform full day range queries and collect the patterns they find.
+// Searches every departure of a day with range Raptor and collects the patterns it finds.
+//
+// Unlike the original, which searches from each departure time afresh, a journey that a later
+// departure beats or equals is not found.
 
 import { Date } from "std/datetime"
-import { while } from "std/iter"
 import { getDateNumber } from "../../lin_modules/gtfs-lin/src/date-util"
 import { StopID } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { Network } from "../../lin_modules/raptor-lin/src/network/network"
 import { checkCovered } from "../../lin_modules/raptor-lin/src/network/trip-calendar"
-import { RaptorAlgorithm, createRaptorAlgorithm, scan } from "../../lin_modules/raptor-lin/src/raptor/raptor-algorithm"
-import { StringResults, add, lines } from "./string-results"
+import { RangeRaptorAlgorithm, createRangeRaptorAlgorithm, scanDay } from "../../lin_modules/raptor-lin/src/raptor/range-raptor-algorithm"
+import { StringResults, addReached, lines } from "./string-results"
 import { PatternQuery } from "./pattern-query"
 
-val ONE_DAY = 24 * 60 * 60
-
-export type TransferPatternQuery = { "network": Network, "resultFactory": () => StringResults, "raptor": RaptorAlgorithm }
+export type TransferPatternQuery = { "network": Network, "resultFactory": () => StringResults, "raptor": RangeRaptorAlgorithm }
 
 export val createTransferPatternQuery = (network: Network, resultFactory: () => StringResults): TransferPatternQuery =>
   {
     "network": network,
     "resultFactory": resultFactory,
-    "raptor": createRaptorAlgorithm(network["timetable"])
+    "raptor": createRangeRaptorAlgorithm(network["timetable"])
   }
 
-// Scan a whole day from the origin and return the lines its patterns are written as
+// Search a whole day from the origin and return the lines its patterns are written as
 export val plan = (query: TransferPatternQuery, origin: StopID, dateObj: Date): String[] | Error =>
   val date = getDateNumber(dateObj)
   val results = query["resultFactory"]()
@@ -36,17 +36,7 @@ export val plan = (query: TransferPatternQuery, origin: StopID, dateObj: Date): 
   if stop == null then
     return results.lines()
 
-  var time = 1
-
-  while(() =>
-    if time >= ONE_DAY then
-      return false
-
-    val scanned = query["raptor"].scan([[stop, time]], date)
-
-    time = results.add(scanned[0], query["network"])
-    return true
-  )
+  query["raptor"].scanDay(stop, date, labels => results.addReached(labels, query["network"]))
 
   return results.lines()
 

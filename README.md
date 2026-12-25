@@ -38,7 +38,15 @@ lin build src/cli/transfer-patterns.lin -o transfer-patterns
 
 That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine has cores.
 
-The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on.
+The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on. With `--combine` they share one file, which holds each pattern of any of the dates once.
+
+**Give it a weekday, a Saturday and a Sunday**, combined, if the file is to plan more than one day:
+
+```
+./transfer-patterns gtfs.zip 2026-12-17,2026-12-19,2026-12-20 transfer-patterns.gz --combine
+```
+
+The trains of a weekend take routes a weekday's patterns do not have, and with Raptor's patterns that matters more, for the reasons below.
 
 Raptor finds them by default. `--algorithm=csa` uses the connection scan algorithm instead:
 
@@ -55,6 +63,30 @@ Each line of the file is one pattern: the stations it calls at, three characters
 ```
 
 The file is gzip, in the same format as the original writes when its output ends `.gz`, so each reads the other's files. Lin has no brotli, so a brotli file is refused.
+
+### Which patterns a file holds
+
+With the connection scan algorithm the patterns are the original's. With Raptor, the default, there are fewer of them.
+
+The original searches a day from one station by searching from a departure time, then again from a second after the earliest departure it found, and so on, each search knowing nothing of the others. It keeps every journey that was the best way to leave at some time, including ones that a later departure arrives sooner than. This port uses range Raptor: it searches the departures latest first and keeps what each search learnt for the next, so a journey is only found if it beats every journey that leaves later. Planning is several times faster for it, because an earlier search only follows what improves on a later one.
+
+A journey left out therefore has one in its place that leaves no earlier, arrives no later and takes no more legs. Checked from every station of the GB rail feed for Thursday 17, Saturday 19 and Sunday 20 December 2026, this held for every journey the original's search finds, with two qualifications:
+
+- Over half are matched only by an equal journey: the same times and number of legs, by another route. Only one of the equals is found, so a pattern that is as good as another may be missing.
+- A journey made wholly on foot has no departure time of its own. A few (8, 114 and 216 on the three days) are matched only by a walk found for another time of day, which is open at this one and takes no longer.
+
+That holds for the day the file was generated for. Planning another day from it can lose journeys that have nothing as good, with either search. Here are the journeys lost that way by the 24 queries of raptor's `test/performance.ts`, at four times on seven dates from 17 December to 14 February, against the file the original's search would write for Thursday 17, Saturday 19 and Sunday 20 December combined:
+
+| file generated | patterns | size | journeys lost of 10,902 |
+|---|---|---|---|
+| the original's search, one day | 35,340,055 | 64MB | 143 |
+| range Raptor, one day | 31,287,104 | 58MB | 171 |
+| the original's search, three days | 51,678,679 | 95MB | none, by definition |
+| range Raptor, three days | 46,529,874 | 87MB | 31 |
+
+The losses are all on weekend dates, and three days do not remove them: range Raptor's three days still lose 31 of the 10,902. They lose none of the journeys that one day of the original's search finds.
+
+The range search also finds patterns the original's does not, from stations where the original gives up early: it takes a search's next departure time from what that search reached, so a station whose first footpath opens later in the day (ASM in this feed) gets no patterns at all from the original.
 
 ### Depart after query
 
@@ -95,7 +127,7 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 ## Performance
 
-The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1. The generation figures are Lin 2.1.0, the best run of each figure, at a load of 2 to 4; totals are wall clock.
+The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1. The generation figures are Lin 2.1.0, the best run of each figure; totals are wall clock. They were taken at a load of 2 to 4, apart from this port's Raptor rows, at 26 to 33. Raptor finds 500,233 patterns of the 30 stations in the original and 431,554 here.
 
 | generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
 |---|---|---|---|---|
@@ -105,20 +137,20 @@ The GB rail feed of 17 December 2026, the patterns of the 30 stations the querie
 | csa: merge 514,794 patterns | 0.62s | 0.33s | 0.66s | 0.33s |
 | csa: total | 24.3s | 19.4s | 6.8s | 4.2s |
 | csa: peak memory | 0.76GB | 0.49GB | 1.14GB | 0.49GB |
-| raptor: load and prepare | 2.8s | 1.2s | 2.7s | 1.3s |
-| raptor: plan 30 stations | 24.7s | 21.7s | 5.5s | 4.3s |
-| raptor: merge 500,233 patterns | 0.65s | 0.31s | 0.66s | 0.32s |
-| raptor: total | 28.3s | 23.3s | 9.2s | 6.0s |
-| raptor: peak memory | 0.68GB | 0.34GB | 1.82GB | 0.34GB |
+| raptor: load and prepare | 2.8s | 1.1s | 2.7s | 1.1s |
+| raptor: plan 30 stations | 24.7s | 3.0s | 5.5s | 0.50s |
+| raptor: merge | 0.65s | 0.09s | 0.66s | 0.09s |
+| raptor: total | 28.3s | 4.3s | 9.2s | 1.8s |
+| raptor: peak memory | 0.68GB | 0.35GB | 1.82GB | 0.35GB |
 
-The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same machine, the best run of each with other work running:
+The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same machine with nothing else being benchmarked, the best of three runs:
 
 | whole feed | patterns | plan | merge | total | peak memory |
 |---|---|---|---|---|---|
-| raptor | 35,340,055 | 19s | 2.7s | 23s | 1.6GB |
-| csa | 36,939,261 | 17s | 2.6s | 20s | 1.6GB |
+| raptor | 31,287,104 | 6.1s | 5.0s | 12s | 1.5GB |
+| csa | 36,939,261 | 14s | 5.7s | 21s | 1.6GB |
 
-Several dates share the load of the feed: Raptor took 62s for three.
+Several dates share the load of the feed. With Raptor the weekday, Saturday and Sunday combined take 26s, a fortnight with a file for each day 116s, and a fortnight combined 76s, which needs 5.2GB.
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|
@@ -128,11 +160,12 @@ Several dates share the load of the feed: Raptor took 62s for three.
 
 The query figures are Lin after 2.1.0, the best of seven runs of `test/compare/journeys.lin` and `journeys.mjs`, at a load of 29 to 41, so they are provisional. Each time covers only its own step. The 576 plans keep every journey and write them after the timer stops, and the feed is still held when the time is taken, so releasing it is not counted.
 
-This port finds the same patterns as the original, by either algorithm, and the same journeys: 100,362 from the raptor patterns and 94,949 from the connection scan's, each program reading the file the other wrote.
+With the connection scan's patterns this port finds the same as the original, and the same 94,949 journeys, each program reading the file the other wrote. Raptor's patterns differ as described above, and so do the journeys planned from them.
 
 ## Differences from the original
 
 - Classes are records, and their methods functions that take the record first. `new X(...)` is `createX(...)`.
+- Patterns are generated by Raptor with range Raptor, which finds fewer of them: see "Which patterns a file holds".
 - Brotli is not supported: patterns are gzip or plain.
 - Left out: `UrlPatternProvider` and `PatternLoader.loadFromUrl` (Lin's HTTP client returns text, not bytes), the browser sources, `PlannerClient`, `PlannerHost` and their protocol, and `readSharedTimetable`: the threads read one frozen timetable of the date.
 - `Container` reads the feed and then the patterns, since both add to one table of stations.

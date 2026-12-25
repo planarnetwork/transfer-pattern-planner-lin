@@ -1,10 +1,10 @@
 {
   "name": "transfer-pattern-planner-lin",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "files": ["src"],
   "dependencies": {
     "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.3.0", "sha256": "bafb2a55423bf8dcc2e6842f8d01a5de9223d3cc3665e5ff4c72de52932fef31" },
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.2.0", "sha256": "a47d8912d4c7124757091e9b87501ec53a81c2d757a43cd25e5cdcf5259f65aa" },
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.3.0", "sha256": "a0fdac1ae9992a0169d2671f2569fb5984aedcfba7b2b82ee5d310a6a17fb017" },
     "connection-scan-algorithm-lin": { "repo": "planarnetwork/connection-scan-algorithm-lin", "version": "0.2.1", "sha256": "a8e73a0e13339cac3b3f70385b9c762bffc6f06ed01c89c6d3da99e2bfac4a7e" }
   }
 }
