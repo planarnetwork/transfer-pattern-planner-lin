@@ -127,7 +127,7 @@ That writes `./stations/NRW.gz` and so on, each holding every pattern that touch
 
 ## Performance
 
-The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1. The generation figures are Lin 2.1.0, the best run of each figure, at a load of 2 to 4; totals are wall clock.
+The GB rail feed of 17 December 2026, the patterns of the 30 stations the queries start from on 12 January 2027, and the 24 queries of raptor's `test/performance.ts` on three dates at four times, with and without the filter. An AMD Threadripper 9980X (64 cores) shared with other work, Node 26.15.1. The generation figures are Lin 2.1.0, the best run of each figure; totals are wall clock. They were taken at a load of 2 to 4, apart from this port's Raptor rows, at 26 to 33. Raptor finds 500,233 patterns of the 30 stations in the original and 431,554 here.
 
 | generation | transfer-pattern-planner | this port | transfer-pattern-planner | this port |
 |---|---|---|---|---|
@@ -137,20 +137,20 @@ The GB rail feed of 17 December 2026, the patterns of the 30 stations the querie
 | csa: merge 514,794 patterns | 0.62s | 0.33s | 0.66s | 0.33s |
 | csa: total | 24.3s | 19.4s | 6.8s | 4.2s |
 | csa: peak memory | 0.76GB | 0.49GB | 1.14GB | 0.49GB |
-| raptor: load and prepare | 2.8s | 1.2s | 2.7s | 1.3s |
-| raptor: plan 30 stations | 24.7s | 21.7s | 5.5s | 4.3s |
-| raptor: merge 500,233 patterns | 0.65s | 0.31s | 0.66s | 0.32s |
-| raptor: total | 28.3s | 23.3s | 9.2s | 6.0s |
-| raptor: peak memory | 0.68GB | 0.34GB | 1.82GB | 0.34GB |
+| raptor: load and prepare | 2.8s | 1.1s | 2.7s | 1.1s |
+| raptor: plan 30 stations | 24.7s | 3.0s | 5.5s | 0.50s |
+| raptor: merge | 0.65s | 0.09s | 0.66s | 0.09s |
+| raptor: total | 28.3s | 4.3s | 9.2s | 1.8s |
+| raptor: peak memory | 0.68GB | 0.35GB | 1.82GB | 0.35GB |
 
-The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same machine, the best run of each with other work running:
+The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same machine with nothing else being benchmarked, the best of three runs:
 
 | whole feed | patterns | plan | merge | total | peak memory |
 |---|---|---|---|---|---|
-| raptor | 35,340,055 | 19s | 2.7s | 23s | 1.6GB |
-| csa | 36,939,261 | 17s | 2.6s | 20s | 1.6GB |
+| raptor | 31,287,104 | 6.1s | 5.0s | 12s | 1.5GB |
+| csa | 36,939,261 | 14s | 5.7s | 21s | 1.6GB |
 
-Several dates share the load of the feed: Raptor took 62s for three.
+Several dates share the load of the feed. With Raptor the weekday, Saturday and Sunday combined take 26s, a fortnight with a file for each day 116s, and a fortnight combined 76s, which needs 5.2GB.
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|
