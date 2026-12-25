@@ -86,7 +86,9 @@ val run = (feed: String, patternFile: String): Null | Error =>
   // timed before anything is written, so that the output does not count
   printErr("queries: ${elapsed(started)}ms")
   // What was timed reads these, so it is still held when the time is taken.
-  printErr("${length(gtfs["trips"])} trips, ${length(filtered["filters"])} and ${length(unfiltered["filters"])} filters")
+  printErr(
+    "${length(gtfs["trips"])} trips, ${length(filtered["filters"])} and ${length(unfiltered["filters"])} filters"
+  )
 
   planned.for(query =>
     print(query["title"])
