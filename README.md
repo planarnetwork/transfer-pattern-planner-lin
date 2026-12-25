@@ -15,7 +15,7 @@ In addition to the algorithm described in the paper this implementation:
 
 ## Usage
 
-Needs Lin 2.1.0 or later. It will work with any well formed GTFS data set whose station codes are three characters.
+Needs Lin 2.1.1 or later. It will work with any well formed GTFS data set whose station codes are three characters.
 
 Add the package to `lin-package.json` and run `scripts/packages.sh install`, then import the modules from `lin_modules/transfer-pattern-planner-lin/src`.
 
@@ -36,7 +36,9 @@ lin build src/cli/transfer-patterns.lin -o transfer-patterns
 ./transfer-patterns gtfs.zip 2026-12-17 transfer-patterns.gz
 ```
 
-That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine has cores.
+That plans a whole day from every station in the feed, on threads that read one frozen timetable. `WORKERS` sets how many threads to use, and defaults to two fewer than the machine runs at once. On a machine with two threads to a core, one worker for each physical core takes almost the same time for far less CPU. On a 64 core machine, `WORKERS=64` against 126 took 13s against 12s for one date, using 413s of CPU against 673s, and 23s against 21s for three dates combined, using 946s against 1,574s.
+
+Each date's file is merged as soon as the date has been planned, while later dates are still being planned. A combined file is merged once they all have been.
 
 The date can also be a list, `2026-12-17,2026-12-19`, or a range, `2026-12-17..2026-12-23`. The feed is read once and each date gets a file of its own, named `transfer-patterns-2026-12-17.gz` and so on. With `--combine` they share one file, which holds each pattern of any of the dates once.
 
@@ -150,7 +152,7 @@ The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same ma
 | raptor | 31,287,104 | 6.1s | 5.0s | 12s | 1.5GB |
 | csa | 36,939,261 | 14s | 5.7s | 21s | 1.6GB |
 
-Several dates share the load of the feed. With Raptor the weekday, Saturday and Sunday combined take 26s, a fortnight with a file for each day 116s, and a fortnight combined 76s, which needs 5.2GB.
+Several dates share the load of the feed. With Raptor the weekday, Saturday and Sunday combined take 23 to 26s, a fortnight with a file for each day 70 to 85s, at a peak of 2.3 to 2.6GB, and a fortnight combined 76s, which needs 5.2GB.
 
 | queries | transfer-pattern-planner | this port |
 |---|---|---|

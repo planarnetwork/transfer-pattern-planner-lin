@@ -1,13 +1,13 @@
 // Worker that finds transfer patterns for a station at a time.
 //
 // The workers are threads that read one frozen timetable, so each is given a query over it rather
-// than a feed to build one from. They take the stations from a counter they share, so a thread
-// that draws quick stations plans more of them. With several dates the counter runs through every
-// station of one date and then of the next, so a worker writes one date's patterns at a time.
+// than a feed to build one from. They take the stations from the state they share, so a thread
+// that draws quick stations plans more of them. With several dates the stations are numbered
+// through one date and then the next, so a worker writes one date's patterns at a time.
 //
 // Its patterns go to files of its own, dealt by leading station, which the run merges once every
-// station is done. Folding them into a tree needs all of them in order, so a worker cannot do that
-// part alone.
+// worker has finished with the date. Folding them into a tree needs all of them in order, so a
+// worker cannot do that part alone.
 
 import { length } from "std/array"
 import { while } from "std/iter"
@@ -17,22 +17,16 @@ import { Date } from "std/datetime"
 import { StopID } from "../gtfs/stop-table"
 import { PatternQuery } from "../generate/pattern-query"
 import { createTransferPatternFile, store, close } from "../generate/transfer-pattern-file"
+import { GenerationState, takeStation, moveOn, stop } from "../generate/generation-state"
 
 // How many stations pass between reports of progress
 val REPORT_EVERY = 100
 
-// The number of the next station nobody has taken, in a cell the workers share
-val take = (next: Shared<Int32[]>): Int32 =>
-  next.withLock(cell =>
-    val taken = cell[0]
-    cell[0] = taken + 1
-    return taken
-  )
-
 // Plan stations until none are left, writing each date's patterns to the directory of that date.
-// `stops` holds the stations of each date in the order to plan them.
-export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], next: Shared<Int32[]>, dates: Date[], directories: String[], worker: Int32, boundaries: String[]): Null | Error =>
+// `stops` holds the stations of each date in the order to plan them. A failure stops the run.
+export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], state: Shared<GenerationState>, dates: Date[], directories: String[], worker: Int32, boundaries: String[]): Null | Error =>
   val stations = stops[0].length()
+  val jobs = stations * dates.length()
   var day = 0
   var query = queryFor(day)
   var patterns = createTransferPatternFile(directories[day], worker, boundaries)
@@ -40,8 +34,8 @@ export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], ne
   var failure: Error | Null = null
 
   while(() =>
-    val i = take(next)
-    if i >= stations * dates.length() then
+    val i = state.withLock(shared => shared.takeStation(jobs))
+    if i == null then
       return false
 
     if i / stations != day then
@@ -51,6 +45,7 @@ export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], ne
         return false
 
       day = i / stations
+      state.withLock(shared => shared.moveOn(worker, day))
       query = queryFor(day)
       patterns = createTransferPatternFile(directories[day], worker, boundaries)
 
@@ -65,10 +60,17 @@ export val runWorker = (queryFor: (Int32) => PatternQuery, stops: StopID[][], ne
       return false
 
     if (i + 1) % REPORT_EVERY == 0 then
-      print("  [${i + 1} of ${stations * dates.length()}]")
+      print("  [${i + 1} of ${jobs}]")
 
     return true
   )
 
   val closed = patterns.close()
-  return failure ?? closed
+  val result = failure ?? closed
+
+  // stopped before moving on, so that the merge never takes this worker's dates for written
+  if result is Error then
+    state.withLock(shared => shared.stop())
+  state.withLock(shared => shared.moveOn(worker, dates.length()))
+
+  return result

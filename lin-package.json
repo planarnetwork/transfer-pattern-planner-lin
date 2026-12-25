@@ -1,6 +1,6 @@
 {
   "name": "transfer-pattern-planner-lin",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "files": ["src"],
   "dependencies": {
     "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.3.0", "sha256": "bafb2a55423bf8dcc2e6842f8d01a5de9223d3cc3665e5ff4c72de52932fef31" },

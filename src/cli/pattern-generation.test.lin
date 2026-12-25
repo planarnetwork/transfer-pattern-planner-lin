@@ -1,0 +1,146 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { map, range, repeat } from "std/iter"
+import { join as joinPath } from "std/path"
+import { readFileBytes, withTempDir, ls, mkdir, exists } from "std/fs"
+import { collect } from "std/stream"
+import { gunzip } from "std/compress"
+import { fromUtf8, split } from "std/string"
+import { error } from "std/object"
+import { Date } from "std/datetime"
+import { PatternQuery } from "../generate/pattern-query"
+import { readPaths, PatternPath } from "../pattern/format/pattern-reader"
+import { generate } from "./pattern-generation"
+
+val MONDAY: Date = {
+  "year": 2027,
+  "month": 1,
+  "day": 4
+}
+val DATES: Date[] = [MONDAY, { ...MONDAY, "day": 9 }]
+
+// NRW to LST runs on both dates, and by another route on the second
+val routes = (saturday: Boolean): PatternQuery =>
+  {
+    "plan": (origin: String, date: Date) =>
+      val lines = if saturday then ["LSTNRW", "LSTCBGNRW"] else ["LSTNRW"]
+      return lines
+  }
+
+val pathsOf = (file: String): PatternPath[] =>
+  val compressed = readFileBytes(file)
+  if compressed is Error then
+    return []
+
+  val bytes = repeat(compressed, 1).gunzip().collect()
+  if bytes is Error then
+    return []
+
+  val text = fromUtf8(bytes)
+  return if text is Error then [] else readPaths(text.split("\n"))
+
+type Run = { "failed": Boolean, "patterns": PatternPath[][], "left": Int32 }
+
+val NOTHING: Run = {
+  "failed": true,
+  "patterns": [],
+  "left": -1
+}
+
+// Generate into a directory of its own and read back what was written
+val generated = (queryFor: (Int32) => PatternQuery, stops: String[], names: String[], workers: Int32): Run =>
+  val result = withTempDir(dir =>
+    val work = joinPath([dir, "work"])
+    mkdir(work, null)
+    val files = names.map(name => joinPath([dir, name]))
+    val days = range(0, DATES.length()).map(day => day)
+    val done = generate(days, queryFor, [stops, stops], DATES, files, workers, work)
+    val left = ls(work, null)
+
+    return {
+      "failed": done is Error,
+      "patterns": files.map(file => if exists(file) then pathsOf(file) else []),
+      "left": if left is Error then -1 else left.length()
+    }
+  )
+  return if result is Error then NOTHING else result
+
+val byDate = (day: Int32): PatternQuery => routes(day == 1)
+
+val WEEKDAY: PatternPath[] = [["LST", "NRW"]]
+val BOTH: PatternPath[] = [["LST", "CBG", "NRW"], ["LST", "NRW"]]
+
+// Fails to plan the second date
+val failing = (day: Int32): PatternQuery =>
+  {
+    "plan": (origin: String, date: Date) =>
+      if day == 1 then
+        return error("no timetable")
+
+      return ["LSTNRW"]
+  }
+
+// Faults on the second date rather than returning an error
+val faulting = (day: Int32): PatternQuery =>
+  {
+    "plan": (origin: String, date: Date) =>
+      val lines = ["LSTNRW"]
+      return if day == 1 then [lines[origin.split("").length() + 5]] else lines
+  }
+
+run(suite("PatternGeneration", [
+  test("writes a file for each date", () =>
+    val result = generated(byDate, ["NRW", "LST"], ["a.gz", "b.gz"], 2)
+    return [
+      expect(result["patterns"]).toBe([WEEKDAY, BOTH]),
+      expect(result["left"]).toBe(0)
+    ]
+  ),
+
+  test("writes one file of dates that are combined, without repeating a pattern", () =>
+    val result = generated(byDate, ["NRW", "LST"], ["a.gz"], 2)
+    return [
+      expect(result["patterns"]).toBe([BOTH]),
+      expect(result["left"]).toBe(0)
+    ]
+  ),
+
+  test("manages with more workers than stations", () =>
+    val result = generated(byDate, ["NRW"], ["a.gz", "b.gz"], 8)
+    return [expect(result["patterns"]).toBe([WEEKDAY, BOTH])]
+  ),
+
+  test("writes an empty file for a date with no stations", () =>
+    val none: String[] = []
+    val result = generated(byDate, none, ["a.gz", "b.gz"], 4)
+    val empty: PatternPath[] = []
+    return [
+      expect(result["failed"]).toBe(false),
+      expect(result["patterns"]).toBe([empty, empty])
+    ]
+  ),
+
+  test("gives up and clears its working files when planning fails", () =>
+    val result = generated(failing, ["NRW", "LST"], ["a.gz"], 2)
+    return [
+      expect(result["failed"]).toBe(true),
+      expect(result["left"]).toBe(0)
+    ]
+  ),
+
+  test("gives up rather than waiting for a worker that faulted", () =>
+    val result = generated(faulting, ["NRW", "LST"], ["a.gz"], 2)
+    return [
+      expect(result["failed"]).toBe(true),
+      expect(result["left"]).toBe(0)
+    ]
+  ),
+
+  test("gives up when an output cannot be merged", () =>
+    val result = generated(byDate, ["NRW", "LST"], ["a.br", "b.gz"], 2)
+    return [
+      expect(result["failed"]).toBe(true),
+      expect(result["left"]).toBe(0)
+    ]
+  )
+]))
