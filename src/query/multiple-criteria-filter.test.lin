@@ -3,7 +3,7 @@ import { length } from "std/array"
 import { filter, map, range } from "std/iter"
 import { toInt32 } from "std/number"
 import { tr } from "../../test/unit/util"
-import { Journey } from "../journey/journey"
+import { AnyLeg, Journey } from "../journey/journey"
 import { createMultipleCriteriaFilter, unbeaten } from "./multiple-criteria-filter"
 
 // A generator of the same numbers every run
@@ -23,7 +23,7 @@ val journeys = (next: (Int32) => Int32): Journey[] =>
       "destination": "B",
       "departureTime": departureTime,
       "arrivalTime": departureTime + next(6),
-      "legs": range(0, 1 + next(4)).map(_ => tr("A", "B", 1))
+      "legs": range(0, 1 + next(4)).map((_): AnyLeg => tr("A", "B", 1))
     }
   )
 
