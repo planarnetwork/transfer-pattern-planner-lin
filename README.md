@@ -68,7 +68,7 @@ The file is gzip, in the same format as the original writes when its output ends
 
 ### Which patterns a file holds
 
-With the connection scan algorithm the patterns are the original's. With Raptor, the default, there are fewer of them.
+With the connection scan algorithm the patterns are the original's, where it uses a connection-scan-algorithm which finds the best journeys to any station of a group ([planarnetwork/connection-scan-algorithm#35](https://github.com/planarnetwork/connection-scan-algorithm/pull/35)). With Raptor, the default, there are fewer of them.
 
 The original searches a day from one station by searching from a departure time, then again from a second after the earliest departure it found, and so on, each search knowing nothing of the others. It keeps every journey that was the best way to leave at some time, including ones that a later departure arrives sooner than. This port uses range Raptor: it searches the departures latest first and keeps what each search learnt for the next, so a journey is only found if it beats every journey that leaves later. Planning is several times faster for it, because an earlier search only follows what improves on a later one.
 
@@ -142,7 +142,7 @@ The GB rail feed of 17 December 2026, the patterns of the 30 stations the querie
 | | 1 thread | 1 thread | 8 threads | 8 threads |
 | csa: load and prepare | 3.0s | 1.3s | 2.9s | 1.3s |
 | csa: plan 30 stations | 20.6s | 17.7s | 3.0s | 2.6s |
-| csa: merge 514,794 patterns | 0.62s | 0.33s | 0.66s | 0.33s |
+| csa: merge | 0.62s | 0.33s | 0.66s | 0.33s |
 | csa: total | 24.3s | 19.4s | 6.8s | 4.2s |
 | csa: peak memory | 0.76GB | 0.49GB | 1.14GB | 0.49GB |
 | raptor: load and prepare | 2.8s | 1.1s | 2.7s | 1.1s |
@@ -156,7 +156,6 @@ The whole feed of 17 December 2026, 3,034 stations, on 64 threads of the same ma
 | whole feed | patterns | plan | merge | total | peak memory |
 |---|---|---|---|---|---|
 | raptor | 31,287,104 | 6.1s | 5.0s | 12s | 1.5GB |
-| csa | 36,939,261 | 14s | 5.7s | 21s | 1.6GB |
 
 Several dates share the load of the feed. With Raptor the weekday, Saturday and Sunday combined take 23 to 26s, a fortnight with a file for each day 70 to 85s, at a peak of 2.3 to 2.6GB, and a fortnight combined 76s, which needs 5.2GB.
 
