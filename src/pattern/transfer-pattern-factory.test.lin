@@ -1,9 +1,10 @@
 import { expect, toBe, test, suite, run } from "std/test"
 import { push, length } from "std/array"
 import { for, map, flatMap } from "std/iter"
-import { at, st, calls, stopsFor } from "../../test/unit/util"
-import { StopIdx, StopTable } from "../gtfs/stop-table"
-import { TripCalls, TripIndex, InterchangeTimes } from "../gtfs/gtfs-loader"
+import { at, st, tr, calls, stopsFor } from "../../test/unit/util"
+import { StopID, StopIdx, StopTable } from "../gtfs/stop-table"
+import { TripCalls, TripIndex, TransferIndex, InterchangeTimes } from "../gtfs/gtfs-loader"
+import { Transfer } from "../journey/journey"
 import { createTimetableLegRepository } from "./repository/timetable-leg-repository"
 import { createTransferRepository } from "./repository/transfer-repository"
 import { TransferPatternRepository } from "./repository/transfer-pattern-repository"
@@ -29,25 +30,32 @@ val tripIndex = (trips: TripCalls[]): TripIndex =>
   trips.for(trip => index[trip["stations"][0]][trip["stations"][1]] = [trip])
   return index
 
-val factory = (stops: StopTable, patterns: { Int32: { Int32: StopIdx[][] } }, trips: TripCalls[]): TransferPatternFactory =>
-  createTransferPatternFactory(
+val factory = (stops: StopTable, patterns: { Int32: { Int32: StopIdx[][] } }, trips: TripCalls[], transfers: Transfer[] = []): TransferPatternFactory =>
+  val index: TransferIndex = {}
+  transfers.for(transfer => index[at(stops, transfer["origin"])][at(stops, transfer["destination"])] = [transfer])
+
+  return createTransferPatternFactory(
     patternRepository(patterns),
     createTimetableLegRepository(tripIndex(trips), stops),
-    createTransferRepository({}),
+    createTransferRepository(index),
     interchange
   )
 
-// The stations of each journey from the first origin's pattern
-val routes = (patterns: TransferPatternFactory, origins: StopIdx[], destinations: StopIdx[]): String[][] =>
-  val found = patterns.getTransferPatterns(origins, destinations, 20260908, 2)
+// The stations of the journeys of every origin's pattern, leaving them all at 1000
+val routes = (patterns: TransferPatternFactory, stops: StopTable, origins: StopID[], destinations: StopID[]): String[][] =>
+  val from = origins.map(code => at(stops, code))
+  val found = patterns.getTransferPatterns(from, destinations.map(code => at(stops, code)), 20260908, 2)
   if found is Error then
     return [[found["message"]]]
 
   val originTimes: OriginDepartureTimes = {}
-  origins.for(origin => originTimes[origin] = 1000)
+  from.for(origin => originTimes[origin] = 1000)
 
-  return found[0].getJourneys(originTimes).map(legs => legs.map(leg => "${leg["origin"]}-${leg["destination"]}"))
+  return found
+    .flatMap(pattern => pattern.getJourneys(originTimes))
+    .map(legs => legs.map(leg => "${leg["origin"]}-${leg["destination"]}"))
 
+// no pattern is stored from BHI, so the one from BHM is where its journey comes from
 val changingAtAnotherOrigin = (): String[][] =>
   val stops = stopsFor(["BHM", "BHI", "EUS"])
   val patterns: { Int32: { Int32: StopIdx[][] } } = {}
@@ -70,20 +78,13 @@ val changingAtAnotherOrigin = (): String[][] =>
       1
     )
   ]
-  return routes(
-    factory(stops, patterns, trips),
-    [
-      at(stops, "BHM"),
-      at(stops, "BHI")
-    ],
-    [at(stops, "EUS")]
-  )
+  return routes(factory(stops, patterns, trips), stops, ["BHM", "BHI"], ["EUS"])
 
+// no pattern is stored to MYB, so the one to EUS is where its journey comes from
 val changingAtAnotherDestination = (): String[][] =>
   val stops = stopsFor(["NRW", "MYB", "EUS"])
   val patterns: { Int32: { Int32: StopIdx[][] } } = {}
   patterns[0][2] = [[1]]
-  patterns[0][1] = [[]]
   val trips = [
     calls(
       stops,
@@ -102,17 +103,54 @@ val changingAtAnotherDestination = (): String[][] =>
       1
     )
   ]
-  return routes(factory(stops, patterns, trips), [at(stops, "NRW")], [
-    at(stops, "EUS"),
-    at(stops, "MYB")
-  ])
+  return routes(factory(stops, patterns, trips), stops, ["NRW"], ["EUS", "MYB"])
+
+val walkingBetweenOrigins = (origins: StopID[]): String[][] =>
+  val stops = stopsFor(["KGX", "STP", "LEI"])
+  val patterns: { Int32: { Int32: StopIdx[][] } } = {}
+  patterns[0][2] = [[1]]
+  val trips = [
+    calls(stops, [
+      st("STP", 1100),
+      st("LEI", 1200)
+    ])
+  ]
+  return routes(
+    factory(stops, patterns, trips, [tr("KGX", "STP", 60)]),
+    stops,
+    origins,
+    ["LEI"]
+  )
+
+val toAnOrigin = (): String[][] =>
+  val stops = stopsFor(["EUS", "MAN"])
+  val patterns: { Int32: { Int32: StopIdx[][] } } = {}
+  patterns[0][1] = [[]]
+  val trips = [
+    calls(stops, [
+      st("EUS", 1000),
+      st("MAN", 1200)
+    ])
+  ]
+  return routes(factory(stops, patterns, trips), stops, ["EUS", "MAN"], ["MAN"])
 
 run(suite("TransferPatternFactory", [
-  test("keeps patterns that change at another origin in the group", () =>
-    [expect(changingAtAnotherOrigin()).toBe([["BHM-BHI", "BHI-EUS"]])]
+  test("plans a pattern that changes at another origin from that origin", () =>
+    [expect(changingAtAnotherOrigin()).toBe([["BHI-EUS"]])]
   ),
 
-  test("drops patterns that change at another destination in the group", () =>
+  test("ends a pattern at the first destination it calls at", () =>
     [expect(changingAtAnotherDestination()).toBe([["NRW-MYB"]])]
+  ),
+
+  test("does not walk from one origin to another", () =>
+    [
+      expect(walkingBetweenOrigins(["KGX"])).toBe([["KGX-STP", "STP-LEI"]]),
+      expect(walkingBetweenOrigins(["KGX", "STP"])).toBe([["STP-LEI"]])
+    ]
+  ),
+
+  test("does not plan to a destination which is also an origin", () =>
+    [expect(toAnOrigin()).toBe([])]
   )
 ]))

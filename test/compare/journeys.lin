@@ -87,7 +87,7 @@ val run = (feed: String, patternFile: String): Null | Error =>
   printErr("queries: ${elapsed(started)}ms")
   // What was timed reads these, so it is still held when the time is taken.
   printErr(
-    "${length(gtfs["trips"])} trips, ${length(filtered["filters"])} and ${length(unfiltered["filters"])} filters"
+    "${length(gtfs["trips"])} trips, ${length(unfiltered["filters"] ?? [])} filters, ${filtered["filters"] == null} by default"
   )
 
   planned.for(query =>

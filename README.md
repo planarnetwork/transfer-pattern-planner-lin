@@ -5,7 +5,7 @@ Implementation of Hannah Bast's [transfer pattern journey planner](https://ad.in
 
 In addition to the algorithm described in the paper this implementation:
  - Checks calendars to ensure services are running on the specified day
- - Origins and destinations may be a set of stations
+ - Origins and destinations may be [sets of stations](#sets-of-stations)
  - Interchange time at each station is applied
  - Pickup / set down marker of stop times are obeyed
  - Overtaken trains are removed
@@ -109,12 +109,18 @@ val journeys = query.plan(["NRW"], ["LST"], date, 9 * 60 * 60)
 
 `loadGtfs`, `load` and `plan` each return an Error where they fail, which is left out above.
 
+`createDepartAfterQuery` gives the journeys a `MultipleCriteriaFilter` keeps. Pass your own `JourneyFilter[]` as its third argument to filter them another way, or `[]` for every journey.
+
 `src/container.lin` does the same from the paths the environment names:
 
 ```
 GTFS=/path/to/gtfs.zip
 TRANSFER_PATTERNS=/path/to/transfer-patterns.gz
 ```
+
+### Sets of stations
+
+A query answers a set of origins and destinations with the best journeys from any of the one to any of the other, each naming the stations it uses. A journey does not walk from one origin to another or from one destination to another, a train which calls at several is boarded at the last origin and left at the first destination, and a station in both sets is not a destination. The order the stations are listed in makes no difference. For the best journeys to each of several stations, plan once for each and join the results.
 
 ### Reading a station at a time
 
@@ -162,7 +168,7 @@ Several dates share the load of the feed. With Raptor the weekday, Saturday and 
 
 The query figures are Lin after 2.1.0, the best of seven runs of `test/compare/journeys.lin` and `journeys.mjs`, at a load of 29 to 41, so they are provisional. Each time covers only its own step. The 576 plans keep every journey and write them after the timer stops, and the feed is still held when the time is taken, so releasing it is not counted.
 
-With the connection scan's patterns this port finds the same as the original, and the same 94,949 journeys, each program reading the file the other wrote. Raptor's patterns differ as described above, and so do the journeys planned from them.
+With the connection scan's patterns this port finds the same as the original, and the same journeys, each program reading the file the other wrote. Raptor's patterns differ as described above, and so do the journeys planned from them.
 
 ## Differences from the original
 

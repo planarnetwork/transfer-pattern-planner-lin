@@ -11,7 +11,9 @@ says which.
 file, on three dates at four times, with and without the multiple criteria filter, and write every
 journey, leg, stop and time in one form.
 
-`node_modules` is one holding `transfer-pattern-planner@3.3.0`.
+`node_modules` is one holding a `transfer-pattern-planner` which answers sets of stations as places,
+as the port does, which it does from
+[planarnetwork/transfer-pattern-planner#43](https://github.com/planarnetwork/transfer-pattern-planner/pull/43).
 
 ```
 export LIN_LINKER=system

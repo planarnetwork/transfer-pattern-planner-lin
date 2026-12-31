@@ -1,6 +1,6 @@
-import { length, sort } from "std/array"
-import { filter, every, some, range } from "std/iter"
-import { Journey } from "../journey/journey"
+import { length, push, reverse, sort } from "std/array"
+import { filter, every, some, range, reduce, for, while } from "std/iter"
+import { Journey, isTransfer } from "../journey/journey"
 import { JourneyFilter } from "./journey-filter"
 
 // Function that compares two journeys and returns true if the second is better than the first
@@ -14,19 +14,61 @@ export val earliestArrival = (a: Journey, b: Journey): Boolean =>
 export val leastChanges = (a: Journey, b: Journey): Boolean =>
   b["legs"].length() <= a["legs"].length()
 
-// Sort by departure time ascending and arrival time descending as a tie breaker
-val order = (a: Journey, b: Journey): Int32 =>
+// Of the same number of legs, the more that are walks the fewer trains are taken
+val walksIn = (journey: Journey): Int32 =>
+  journey["legs"].reduce(0, (walks, leg) => if isTransfer(leg) then walks + 1 else walks)
+
+// Sort by departure time ascending and arrival time descending as a tie breaker, so that of two
+// journeys with the same times the later one is that with fewer legs, then with fewer trains
+val byDepartureThenArrival = (a: Journey, b: Journey): Int32 =>
   if a["departureTime"] != b["departureTime"] then
     a["departureTime"] - b["departureTime"]
   else if b["arrivalTime"] != a["arrivalTime"] then
     b["arrivalTime"] - a["arrivalTime"]
-  else
+  else if b["legs"].length() != a["legs"].length() then
     b["legs"].length() - a["legs"].length()
+  else
+    walksIn(a) - walksIn(b)
+
+// What a filter with the default criteria keeps, in the same order, found in one pass from the last
+// journey to the first rather than by comparing every pair.
+export val unbeaten = (journeys: Journey[]): Journey[] =>
+  val sorted = journeys.sort(byDepartureThenArrival)
+  // earliest[n] is the earliest arrival seen in at most n legs
+  val earliest: Int32[] = [2147483647]
+  val kept: Journey[] = []
+
+  range(0, sorted.length()).for(step =>
+    val journey = sorted[sorted.length() - 1 - step]
+    val arrival = journey["arrivalTime"]
+    val legs = journey["legs"].length()
+
+    while(() =>
+      if earliest.length() > legs then
+        return false
+
+      earliest.push(earliest[earliest.length() - 1])
+      return true
+    )
+
+    if arrival < earliest[legs] then
+      kept.push(journey)
+
+    range(legs, earliest.length()).while(n =>
+      if arrival >= earliest[n] then
+        return false
+
+      earliest[n] = arrival
+      return true
+    )
+  )
+
+  return kept.reverse()
 
 // Sort the journeys and then keep each as long as there is no subsequent journey that is better in
 // every regard.
 val apply = (criteria: FilterCriteria[], journeys: Journey[]): Journey[] =>
-  val sorted = journeys.sort(order)
+  val sorted = journeys.sort(byDepartureThenArrival)
 
   // over positions, so that the later journeys are not copied for each one
   return sorted.filter((a, i) =>
