@@ -11,9 +11,12 @@ says which.
 file, on three dates at four times, with and without the multiple criteria filter, and write every
 journey, leg, stop and time in one form.
 
-`node_modules` is one holding a `transfer-pattern-planner` which answers sets of stations as places,
-as the port does, which it does from
+`node_modules` is one holding a `transfer-pattern-planner` which finds the best journeys to any
+station of a group, as the port does, which it does from
 [planarnetwork/transfer-pattern-planner#43](https://github.com/planarnetwork/transfer-pattern-planner/pull/43).
+Its `connection-scan-algorithm` has to do the same, which it does from
+[planarnetwork/connection-scan-algorithm#35](https://github.com/planarnetwork/connection-scan-algorithm/pull/35),
+or the connection scan's patterns differ.
 
 ```
 export LIN_LINKER=system
