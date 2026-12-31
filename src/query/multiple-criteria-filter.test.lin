@@ -1,0 +1,44 @@
+import { expect, toBe, test, suite, run } from "std/test"
+import { length } from "std/array"
+import { filter, map, range } from "std/iter"
+import { toInt32 } from "std/number"
+import { tr } from "../../test/unit/util"
+import { AnyLeg, Journey } from "../journey/journey"
+import { createMultipleCriteriaFilter, unbeaten } from "./multiple-criteria-filter"
+
+// A generator of the same numbers every run
+val random = (seed: Int32): (Int32) => Int32 =>
+  var state: Int64 = seed
+
+  return (below: Int32): Int32 =>
+    state = state * 48271 % 2147483647
+    return toInt32(state % below)
+
+// Times in a small range, so that there are many ties
+val journeys = (next: (Int32) => Int32): Journey[] =>
+  range(0, next(30)).map(i =>
+    val departureTime = next(6)
+    return {
+      "origin": "${i}",
+      "destination": "B",
+      "departureTime": departureTime,
+      "arrivalTime": departureTime + next(6),
+      "legs": range(0, 1 + next(4)).map((_): AnyLeg => tr("A", "B", 1))
+    }
+  )
+
+val differences = (): Int32 =>
+  val next = random(1)
+
+  return range(0, 500)
+    .filter(_ =>
+      val found = journeys(next)
+      return unbeaten(found) != createMultipleCriteriaFilter()["apply"](found)
+    )
+    .length()
+
+run(suite("unbeaten", [
+  test("keeps what the filter keeps with its default criteria, in the same order", () =>
+    [expect(differences()).toBe(0)]
+  )
+]))

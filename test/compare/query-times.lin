@@ -58,7 +58,7 @@ val run = (feed: String, patternFile: String, rounds: Int32): Null | Error =>
 
   // What was timed reads these, so it is still held when the time is taken.
   print(
-    "${length(gtfs["trips"])} trips, ${length(filtered["filters"])} and ${length(unfiltered["filters"])} filters"
+    "${length(gtfs["trips"])} trips, ${length(unfiltered["filters"] ?? [])} filters, ${filtered["filters"] == null} by default"
   )
 
 val arguments = args()

@@ -1,0 +1,77 @@
+// Cuts a journey to the part of it that runs between two sets of stations.
+
+import { length, slice } from "std/array"
+import { findMap } from "std/iter"
+import { StopID } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { AnyLeg, Transfer } from "../journey/journey"
+
+// The feed stops of the origins and destinations of a query: true at one of a destination, false at
+// one of an origin. A station is in only one of the two sets.
+export type EndStops = { StopID: Boolean }
+
+// A call of a journey: the leg it is on, and its place among the calls of that leg
+type Call = { "leg": Int32, "call": Int32 }
+
+// The legs from the last origin a train calls at to the first destination, or null where none of
+// them calls at either on the way. The walks of a journey need no such care, as no pattern walks into
+// an origin or on from a destination, and nor do the first and last calls of a leg, as a pattern is
+// cut to have no origin or destination between its ends.
+//
+// `stations` names the station of each feed stop which is part of one.
+export val trimToGroups = (legs: AnyLeg[], ends: EndStops, stations: { StopID: StopID }): AnyLeg[] | Null =>
+  var boarding: Call | Null = null
+
+  val alighting = legs.findMap((leg, i): Call | Null =>
+    match leg
+      // only a train has calls, and asking for them is far cheaper than asking what a leg is
+      has { stopTimes } =>
+        val last = length(stopTimes) - 1
+
+        return stopTimes.findMap((stopTime, call): Call | Null =>
+          if call == 0 || call == last then
+            return null
+
+          val destination = ends[stopTime["stop"]]
+          if destination != null then
+            if destination && stopTime["dropOff"] then
+              return { "leg": i, "call": call }
+
+            if !destination && stopTime["pickUp"] then
+              boarding = { "leg": i, "call": call }
+
+          return null
+        )
+      else => null
+  )
+
+  val boarded = boarding
+  if boarded == null && alighting == null then
+    return null
+
+  val trimmed = legs.slice(0, if alighting == null then length(legs) else alighting["leg"] + 1)
+
+  if alighting != null then
+    val last = trimmed[alighting["leg"]]
+    if !(last is Transfer) then
+      val stopTimes = last["stopTimes"].slice(0, alighting["call"] + 1)
+      val stop = stopTimes[alighting["call"]]["stop"]
+      trimmed[alighting["leg"]] = {
+        ...last,
+        "destination": stations[stop] ?? stop,
+        "stopTimes": stopTimes
+      }
+
+  if boarded == null then
+    return trimmed
+
+  val first = trimmed[boarded["leg"]]
+  if !(first is Transfer) then
+    val stopTimes = first["stopTimes"].slice(boarded["call"], length(first["stopTimes"]))
+    val stop = stopTimes[0]["stop"]
+    trimmed[boarded["leg"]] = {
+      ...first,
+      "origin": stations[stop] ?? stop,
+      "stopTimes": stopTimes
+    }
+
+  return trimmed.slice(boarded["leg"], length(trimmed))

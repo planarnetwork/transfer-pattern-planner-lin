@@ -1,13 +1,15 @@
 import { expect, toBe, test, suite, run } from "std/test"
 import { Date } from "std/datetime"
-import { map } from "std/iter"
+import { for, map } from "std/iter"
+import { length, push } from "std/array"
 import { st, calls, stopsFor, at } from "../../test/unit/util"
 import { newService } from "../../lin_modules/gtfs-lin/src/service"
 import { GtfsData, TripCalls, TripIndex } from "../gtfs/gtfs-loader"
-import { StopIdx } from "../gtfs/stop-table"
+import { StopID, StopIdx, StopTable } from "../gtfs/stop-table"
 import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
 import { createDepartAfterQuery, plan } from "./depart-after-query"
 import { createMultipleCriteriaFilter } from "./multiple-criteria-filter"
+import { JourneyFilter } from "./journey-filter"
 import { Journey } from "../journey/journey"
 
 // A journey from A to B over a trip that runs on one weekday or one date only
@@ -32,7 +34,7 @@ val journeysOn = (days: Boolean[], dates: { Int32: Boolean }, date: Date): Int32
   }
   val direct: TransferPatternRepository = {
     "getPatterns": (origin: StopIdx, destination: StopIdx) => [[]],
-    "prepare": (origins: StopIdx[]) => null
+    "prepare": (asked: StopIdx[]) => null
   }
 
   val journeys = createDepartAfterQuery(gtfs, direct).plan(["A"], ["B", "ZZZ"], date, 1000)
@@ -56,6 +58,102 @@ val mondays = [
   false,
   false
 ]
+
+// A feed of the given trips, each indexed between its first and last stations
+val feedOf = (stops: StopTable, trips: TripCalls[]): GtfsData =>
+  val index: TripIndex = {}
+  trips.for(entry =>
+    val from = entry["stations"][0]
+    val to = entry["stations"][length(entry["stations"]) - 1]
+    index[from][to] = index[from][to] ?? []
+    index[from][to].push(entry)
+  )
+
+  return {
+    "trips": index,
+    "transfers": {},
+    "interchange": {},
+    "stops": stops,
+    "feedStops": {},
+    "stations": {}
+  }
+
+val summary = (journeys: Journey[] | Error): String[] =>
+  if journeys is Error then
+    return [journeys["message"]]
+
+  return journeys.map(j => "${j["origin"]}-${j["destination"]} ${j["departureTime"]} ${j["arrivalTime"]}")
+
+val tuesday: Date = {
+  "year": 2026,
+  "month": 9,
+  "day": 8
+}
+
+// The journeys from A or B to C, by the default filter, by the same filter given, and by none
+val withFilters = (): String[][] =>
+  val stops = stopsFor(["A", "B", "C"])
+  val gtfs = feedOf(stops, [
+    calls(
+      stops,
+      [
+        st("A", 1000),
+        st("C", 1500)
+      ],
+      0
+    ),
+    calls(
+      stops,
+      [
+        st("A", 1100),
+        st("C", 1400)
+      ],
+      1
+    ),
+    calls(
+      stops,
+      [
+        st("B", 1200),
+        st("C", 1400)
+      ],
+      2
+    )
+  ])
+  val direct: TransferPatternRepository = {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) => [[]],
+    "prepare": (asked: StopIdx[]) => null
+  }
+  val planWith = (filters: JourneyFilter[] | Null): String[] =>
+    summary(
+      createDepartAfterQuery(gtfs, direct, filters).plan(["A", "B"], ["C"], tuesday, 900)
+    )
+
+  return [
+    planWith(null),
+    planWith([createMultipleCriteriaFilter()]),
+    planWith([])
+  ]
+
+// The patterns have the trip from A to D only, as though nothing were stored from B or to C
+val through = (origins: StopID[], destinations: StopID[]): String[] =>
+  val stops = stopsFor(["A", "B", "C", "D"])
+  val gtfs = feedOf(stops, [
+    calls(stops, [
+      st("A", 1000),
+      st("B", 1100),
+      st("C", 1200),
+      st("D", 1300)
+    ])
+  ])
+  val patterns: TransferPatternRepository = {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) =>
+      if origin == at(stops, "A") then [[]] else [],
+    "prepare": (asked: StopIdx[]) => null
+  }
+
+  return summary(
+    createDepartAfterQuery(gtfs, patterns).plan(origins, destinations, tuesday, 900)
+  )
 
 val journey = (departureTime: Int32, arrivalTime: Int32): Journey =>
   {
@@ -81,6 +179,22 @@ run(suite("DepartAfterQuery", [
     [
       expect(journeysOn(mondays, {}, { "year": 2026, "month": 1, "day": 5 })).toBe([1000]),
       expect(journeysOn(mondays, {}, { "year": 2026, "month": 1, "day": 6 })).toBe([])
+    ]
+  ),
+
+  test("returns the same journeys from a filter it is given as from its own", () =>
+    val found = withFilters()
+    return [
+      expect(found[0]).toBe(["B-C 1200 1400"]),
+      expect(found[1]).toBe(found[0]),
+      expect(length(found[2])).toBe(3)
+    ]
+  ),
+
+  test("boards at the last origin and leaves at the first destination a train calls at", () =>
+    [
+      expect(through(["A", "B"], ["D", "C"])).toBe(["B-C 1100 1200"]),
+      expect(through(["B", "A"], ["C", "D"])).toBe(["B-C 1100 1200"])
     ]
   ),
 

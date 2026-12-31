@@ -1,4 +1,7 @@
-// Search for journeys between a set of origin and destinations departing after a given time.
+// Search for journeys between a set of origin and destinations departing after a given time: the best
+// from any origin to any destination.
+//
+// Unless it is given filters of its own, the journeys are those a MultipleCriteriaFilter keeps.
 //
 // A feed and the transfer patterns for it are all this needs. They are read against one stop table,
 // which is what lets them speak of a station the same way, and the feed carries it here:
@@ -12,12 +15,14 @@
 // day of week to disagree about.
 
 import { Date } from "std/datetime"
+import { push, sort, unique } from "std/array"
+import { entries } from "std/object"
 import { filter, for, map, reduce } from "std/iter"
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { GtfsData } from "../gtfs/gtfs-loader"
-import { StopIdx, StopTable, UNKNOWN_STOP, indexOfStop } from "../gtfs/stop-table"
-import { Journey } from "../journey/journey"
+import { StopIdx, StopTable, UNKNOWN_STOP, indexOfStop, nameOf } from "../gtfs/stop-table"
+import { AnyLeg, Journey } from "../journey/journey"
 import { getJourney } from "../journey/journey-factory"
 import { createTimetableLegRepository } from "../pattern/repository/timetable-leg-repository"
 import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
@@ -26,11 +31,34 @@ import { createTransferPatternFactory } from "../pattern/transfer-pattern-factor
 import { TransferPatternPlanner, createTransferPatternPlanner, plan as planPatterns } from "../pattern/transfer-pattern-planner"
 import { OriginDepartureTimes } from "../pattern/transfer-pattern"
 import { JourneyFilter } from "./journey-filter"
-import { createMultipleCriteriaFilter } from "./multiple-criteria-filter"
+import { unbeaten } from "./multiple-criteria-filter"
+import { EndStops, trimToGroups } from "./trim-to-groups"
 
-export type DepartAfterQuery = { "planner": TransferPatternPlanner, "patterns": TransferPatternRepository, "filters": JourneyFilter[], "stops": StopTable }
+export type DepartAfterQuery = {
+  "planner": TransferPatternPlanner,
+  "patterns": TransferPatternRepository,
+  // null for the journeys a MultipleCriteriaFilter keeps
+  "filters": JourneyFilter[] | Null,
+  "stops": StopTable,
+  "stations": { StopID: StopID },
+  // the feed stops of each station which has any besides itself
+  "platforms": { StopID: StopID[] }
+}
 
-export val createDepartAfterQuery = (gtfs: GtfsData, patterns: TransferPatternRepository, filters: JourneyFilter[] = [createMultipleCriteriaFilter()]): DepartAfterQuery =>
+val platformsOf = (stations: { StopID: StopID }): { StopID: StopID[] } =>
+  val platforms: { StopID: StopID[] } = {}
+
+  stations
+    .entries()
+    .for(([stop, station]) =>
+      if stop != station then
+        platforms[station] = platforms[station] ?? []
+        platforms[station].push(stop)
+    )
+
+  return platforms
+
+export val createDepartAfterQuery = (gtfs: GtfsData, patterns: TransferPatternRepository, filters: JourneyFilter[] | Null = null): DepartAfterQuery =>
   val factory = createTransferPatternFactory(
     patterns,
     createTimetableLegRepository(gtfs["trips"], gtfs["stops"]),
@@ -42,15 +70,51 @@ export val createDepartAfterQuery = (gtfs: GtfsData, patterns: TransferPatternRe
     "planner": createTransferPatternPlanner(factory),
     "patterns": patterns,
     "filters": filters,
-    "stops": gtfs["stops"]
+    "stops": gtfs["stops"],
+    "stations": gtfs["stations"],
+    "platforms": platformsOf(gtfs["stations"])
   }
 
 // A station neither the feed nor the patterns names is one nothing runs to or from, so it is left
-// out rather than planned for
+// out rather than planned for. Each is given once and in one order however they are listed, so that a
+// tie between journeys goes the same way.
 val toStopIndexes = (query: DepartAfterQuery, stops: StopID[]): StopIdx[] =>
   stops
     .map(stop => query["stops"].indexOfStop(stop))
     .filter(stop => stop != UNKNOWN_STOP)
+    .unique()
+    .sort((a, b) => a - b)
+
+val endStops = (query: DepartAfterQuery, origins: StopIdx[], destinations: StopIdx[]): EndStops =>
+  val ends: EndStops = {}
+
+  val add = (stop: StopIdx, destination: Boolean): Null =>
+    val station = query["stops"].nameOf(stop)
+    // a feed stop which is part of a station is not one itself
+    if (query["stations"][station] ?? station) == station then
+      ends[station] = destination
+
+    (query["platforms"][station] ?? []).for(platform => ends[platform] = destination)
+
+  origins.for(stop => add(stop, false))
+  destinations.for(stop => add(stop, true))
+  return ends
+
+// What a MultipleCriteriaFilter would keep of the journeys found. Only those it keeps are trimmed,
+// and trimming one can put it ahead of another, so they are compared again where any was.
+val bestOf = (found: AnyLeg[][], trim: (AnyLeg[]) => AnyLeg[] | Null): Journey[] =>
+  var trimmed = false
+
+  val journeys = unbeaten(found.map(getJourney)).map(journey =>
+    val within = trim(journey["legs"])
+    if within == null then
+      return journey
+
+    trimmed = true
+    return getJourney(within)
+  )
+
+  return if trimmed then unbeaten(journeys) else journeys
 
 // Plan a journey between the origin and destination set of stops on the given date and time.
 //
@@ -59,6 +123,7 @@ val toStopIndexes = (query: DepartAfterQuery, stops: StopID[]): StopIdx[] =>
 export val plan = (query: DepartAfterQuery, origins: StopID[], destinations: StopID[], date: Date, time: Time): Journey[] | Error =>
   // the planner works in stop indexes, the query in the codes the caller knows
   val from = query.toStopIndexes(origins)
+  val to = query.toStopIndexes(destinations)
 
   val prepared = query["patterns"]["prepare"](from)
   if prepared is Error then
@@ -68,9 +133,18 @@ export val plan = (query: DepartAfterQuery, origins: StopID[], destinations: Sto
   from.for(stop => originTimes[stop] = time)
 
   val dateNumber = getDateNumber(date)
-  val journeyLegs = query["planner"].planPatterns(originTimes, query.toStopIndexes(destinations), dateNumber, getDayOfWeek(dateNumber))
-  if journeyLegs is Error then
-    return journeyLegs
+  val found = query["planner"].planPatterns(originTimes, to, dateNumber, getDayOfWeek(dateNumber))
+  if found is Error then
+    return found
+
+  // a destination which is also an origin is left out, as the planner leaves it out
+  val ends = query.endStops(from, to.filter(stop => originTimes[stop] == null))
+  val trim = (legs: AnyLeg[]): AnyLeg[] | Null => trimToGroups(legs, ends, query["stations"])
+
+  val filters = query["filters"]
+  if filters == null then
+    return bestOf(found, trim)
 
   // apply each filter to the results
-  return query["filters"].reduce(journeyLegs.map(getJourney), (rs, filter) => filter["apply"](rs))
+  val journeys = found.map(legs => getJourney(trim(legs) ?? legs))
+  return filters.reduce(journeys, (rs, filter) => filter["apply"](rs))
