@@ -1,0 +1,108 @@
+// The connection scan generator takes a footpath only within its hours.
+
+import { expect, toBe, test, suite, run } from "std/test"
+import { filter } from "std/iter"
+import { contains } from "std/array"
+import { Date } from "std/datetime"
+import { Interchange, Transfer, TransfersByOrigin, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { toGtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { feed, st, t, tf } from "../../test/unit/generate/util"
+import { createConnectionScanPatternQuery, plan } from "./connection-scan-pattern-query"
+import { shareTimetable } from "./shared-timetable"
+
+// 16 October 2018 is a Tuesday
+val TUESDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 16
+}
+
+// A ten minute footpath open from six to seven
+val morning = (origin: String, destination: String): Transfer =>
+  {
+    ...tf(origin, destination, 600),
+    "startTime": 21600,
+    "endTime": 25200
+  }
+
+// Whether each way of generating finds the pattern: the connection scan, and the scan of a shared
+// timetable
+val finds = (trips: Trip[], transfers: TransfersByOrigin, pattern: String, interchange: Interchange = {}): Boolean[] =>
+  val gtfs = toGtfsData(feed(trips, transfers, interchange))
+  if gtfs is Error then return []
+
+  return [
+    createConnectionScanPatternQuery(gtfs).plan("AAA", TUESDAY).contains(pattern),
+    createConnectionScanPatternQuery(shareTimetable(gtfs, TUESDAY)).plan("AAA", TUESDAY).contains(pattern)
+  ]
+
+val both = [true, true]
+val neither = [false, false]
+
+// A train from AAA reaching BBB at the time, and one onwards from CCC
+val changingOnFoot = (arrives: Int32): Trip[] =>
+  [
+    t("1", [
+      st("AAA", null, arrives - 600),
+      st("BBB", arrives, null)
+    ]),
+    t("2", [
+      st("CCC", null, 32400),
+      st("DDD", 33000, null)
+    ])
+  ]
+
+run(suite("footpath hours in pattern generation", [
+  test("changes on a footpath which has not shut", () =>
+    val link: TransfersByOrigin = { "BBB": [morning("BBB", "CCC")] }
+    return [
+      expect(finds(changingOnFoot(25200), link, "AAABBBCCCDDD")).toBe(both),
+      expect(finds(changingOnFoot(25260), link, "AAABBBCCCDDD")).toBe(neither)
+    ]
+  ),
+
+  // The footpath to BBB closes at seven, so a journey taking it sets off by then and the next scan
+  // starts there: it finds the way round by FFF, which leaves at ten past
+  test("starts the next scan from when the footpath at the origin closes", () =>
+    val trips = [
+      t("1", [
+        st("BBB", null, 28800),
+        st("CCC", 29400, null)
+      ]),
+      t("2", [
+        st("AAA", null, 25800),
+        st("FFF", 26400, null)
+      ]),
+      t("3", [
+        st("FFF", null, 30000),
+        st("CCC", 30600, null)
+      ])
+    ]
+    val link: TransfersByOrigin = { "AAA": [morning("AAA", "BBB")] }
+    return [
+      expect(finds(trips, link, "AAABBBCCC")).toBe(both),
+      expect(finds(trips, link, "AAAFFFCCC")).toBe(both)
+    ]
+  ),
+
+  // the scan must move on past the closing even where changes at both ends of the footpath take time
+  test("finishes where a change is needed at both ends of a footpath which closes", () =>
+    val trips = [
+      t("1", [
+        st("BBB", null, 28800),
+        st("CCC", 29400, null)
+      ]),
+      t("2", [
+        st("AAA", null, 25800),
+        st("FFF", 26400, null)
+      ]),
+      t("3", [
+        st("FFF", null, 30000),
+        st("CCC", 30600, null)
+      ])
+    ]
+    val link: TransfersByOrigin = { "AAA": [morning("AAA", "BBB")] }
+    val changes: Interchange = { "AAA": 300, "BBB": 300 }
+    return [expect(finds(trips, link, "AAABBBCCC", changes)).toBe(both)]
+  )
+]))

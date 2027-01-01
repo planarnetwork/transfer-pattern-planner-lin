@@ -1,43 +1,49 @@
 // Creates journeys from an array of legs.
 
-import { length, reverse } from "std/array"
-import { findMap } from "std/iter"
-import { Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { length, reverse, slice } from "std/array"
+import { findMap, reduce } from "std/iter"
+import { DateNumber, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { hoursOn, latestSetOffTime, setOffTime } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { arrivalOf } from "../pattern/transfer-pattern-node"
 import { AnyLeg, Journey, Transfer } from "./journey"
 
-// The first train's departure, less the walking before it
-val getDepartureTime = (legs: AnyLeg[]): Time =>
-  var walked: Duration = 0
+// The first train's departure, less the walking before it, each footpath set off on no later than it
+// can be. Null where no train is ridden.
+val getDepartureTime = (legs: AnyLeg[], date: DateNumber): Time | Null =>
+  legs.findMap((leg, i) =>
+    if leg is Transfer then return null
 
-  return legs.findMap(leg =>
+    val departs = leg["stopTimes"][0]["departureTime"]
+    if i == 0 then return departs
+
+    return legs
+      .slice(0, i)
+      .reverse()
+      .reduce(departs, (time, walk) =>
+        if walk is Transfer then
+          latestSetOffTime(time - walk["duration"], hoursOn(walk, date))
+        else
+          time
+      )
+  )
+
+// The last train's arrival, plus the walking and waiting after it
+val getArrivalTime = (legs: AnyLeg[], departs: Time, date: DateNumber): Time =>
+  legs.reduce(departs, (time, leg) =>
     if leg is Transfer then
-      walked = walked + leg["duration"]
-      return null
-
-    return leg["stopTimes"][0]["departureTime"] - walked
-  ) ?? 0
-
-// The last train's arrival, plus the walking after it
-val getArrivalTime = (legs: AnyLeg[]): Time =>
-  var walked: Duration = 0
-
-  return legs
-    .reverse()
-    .findMap(leg =>
-      if leg is Transfer then
-        walked = walked + leg["duration"]
-        return null
-
-      return arrivalOf(leg) + walked
-    ) ?? 0
+      setOffTime(time, hoursOn(leg, date)) + leg["duration"]
+    else
+      arrivalOf(leg)
+  )
 
 // Take the given legs and calculate the journey origin, destination, departureTime and arrivalTime
-export val getJourney = (legs: AnyLeg[]): Journey =>
-  {
+export val getJourney = (legs: AnyLeg[], date: DateNumber): Journey =>
+  val departs = getDepartureTime(legs, date)
+
+  return {
     "origin": legs[0]["origin"],
     "destination": legs[legs.length() - 1]["destination"],
-    "arrivalTime": getArrivalTime(legs),
-    "departureTime": getDepartureTime(legs),
+    "arrivalTime": if departs == null then 0 else getArrivalTime(legs, departs, date),
+    "departureTime": departs ?? 0,
     "legs": legs
   }

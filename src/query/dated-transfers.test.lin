@@ -190,10 +190,19 @@ run(suite("dated transfers", [
     ]
   ),
 
-  // walking after midnight on a search of Friday is still a Friday footpath
-  test("uses the date searched for a walk after midnight", () =>
-    [
-      expect(queried([{ ...link(60), "days": fridays }], FRIDAY, 86400)).toBe(through),
+  test("walks after midnight only a footpath open on the next date too", () =>
+    val fridayAndSaturday = [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+    return [
+      expect(queried([{ ...link(60), "days": fridayAndSaturday }], FRIDAY, 86400)).toBe(through),
+      expect(queried([{ ...link(60), "days": fridays }], FRIDAY, 86400)).toBe(none),
       expect(queried([{ ...link(60), "days": weekend }], FRIDAY, 86400)).toBe(none)
     ]
   )

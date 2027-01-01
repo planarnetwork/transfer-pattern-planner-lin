@@ -1,8 +1,9 @@
 // One stop allow a transfer patterns path.
 
 import { length } from "std/array"
-import { find, flatMap, while } from "std/iter"
-import { Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { flatMap, for, map, range, while } from "std/iter"
+import { DateNumber, Duration, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { NEVER, TransferHours, hoursOn, setOffTime } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { AnyLeg, TimetableLeg, Transfer } from "../journey/journey"
 
 // Journey as represented by an array of legs
@@ -14,15 +15,18 @@ export type TransferPatternNode = {
   "children": TransferPatternNode[],
   // the time it takes to change at the station this node is, added on arriving here
   "interchange": Duration,
+  // of each transfer, on the date planned for
+  "hours": TransferHours[],
   "timetableLegIndex": Int32
 }
 
-export val createTransferPatternNode = (timetableLegs: TimetableLeg[], transfers: Transfer[], children: TransferPatternNode[], interchange: Duration): TransferPatternNode =>
+export val createTransferPatternNode = (timetableLegs: TimetableLeg[], transfers: Transfer[], children: TransferPatternNode[], interchange: Duration, date: DateNumber): TransferPatternNode =>
   {
     "timetableLegs": timetableLegs,
     "transfers": transfers,
     "children": children,
     "interchange": interchange,
+    "hours": transfers.map(transfer => hoursOn(transfer, date)),
     "timetableLegIndex": 0
   }
 
@@ -42,36 +46,53 @@ val findTimetableLeg = (node: TransferPatternNode, departureTime: Time): Timetab
   node["timetableLegIndex"] = index
   return if index < legs.length() then legs[index] else null
 
-// Unlike the timetable legs the footpaths are not in time order and a window that has not opened yet
-// will open at a later time, so there is no cursor to move: the list, which is short, is scanned in
-// full every time.
-export val findTransfer = (node: TransferPatternNode, departureTime: Time): Transfer | Null =>
-  node["transfers"].find(t => t["startTime"] <= departureTime && t["endTime"] >= departureTime)
+// When a passenger ready at the time gets to the end of the footpath, waiting for it to open, or
+// NEVER
+export val arrivalOnFoot = (node: TransferPatternNode, transfer: Int32, ready: Time): Time =>
+  val setOff = setOffTime(ready, node["hours"][transfer])
+  return if setOff == NEVER then
+    NEVER
+  else
+    setOff + node["transfers"][transfer]["duration"]
 
-// The next timetable leg, unless walking arrives sooner
-val findLeg = (node: TransferPatternNode, departureTime: Time): AnyLeg | Null =>
-  val leg = node.findTimetableLeg(departureTime)
-  val transfer = node.findTransfer(departureTime)
+// The footpath that gets there soonest, as its place in the list, or -1 where none can be walked. The
+// list is short and in no time order, so there is no cursor to move.
+export val findTransfer = (node: TransferPatternNode, ready: Time): Int32 =>
+  var best = -1
+  var arrival = NEVER
 
-  if transfer == null || leg != null && arrivalOf(leg) <= departureTime + transfer["duration"] then
-    return leg
+  range(0, node["transfers"].length()).for(i =>
+    val by = node.arrivalOnFoot(i, ready)
 
-  return transfer
+    if by < arrival then
+      best = i
+      arrival = by
+  )
 
-// Using the existing legs find the next available leg that arrives at this node. Continue creating
-// journeys for each child node until there are none left and the pattern is complete.
+  return best
+
+// Using the existing legs find the next available leg that arrives at this node: the next timetable
+// leg, unless walking arrives sooner. Continue creating journeys for each child node until there are
+// none left and the pattern is complete.
 //
 // If a leg cannot be found return an empty array, nullifying the journey so far.
 export val getJourneys = (node: TransferPatternNode, legs: AnyLeg[], departureTime: Time): JourneyLegs[] =>
-  val leg = node.findLeg(departureTime)
+  val train = node.findTimetableLeg(departureTime)
+  val walk = node.findTransfer(departureTime)
+  val onFoot = if walk == -1 then NEVER else node.arrivalOnFoot(walk, departureTime)
+  var leg: AnyLeg | Null = train
+  var arrivalTime = onFoot
+
+  if train != null && arrivalOf(train) <= onFoot then
+    arrivalTime = arrivalOf(train)
+  else if walk != -1 then
+    leg = node["transfers"][walk]
+
   if leg == null then
     return []
 
   if node["children"].length() == 0 then
     return [[...legs, leg]]
 
-  val arrivalTime = match leg
-    is Transfer => departureTime + leg["duration"] + node["interchange"]
-    else => arrivalOf(leg) + node["interchange"]
-
-  return node["children"].flatMap(child => child.getJourneys([...legs, leg], arrivalTime))
+  val next: AnyLeg[] = [...legs, leg]
+  return node["children"].flatMap(child => child.getJourneys(next, arrivalTime + node["interchange"]))
