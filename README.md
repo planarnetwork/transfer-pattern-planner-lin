@@ -109,6 +109,8 @@ val journeys = query.plan(["NRW"], ["LST"], date, 9 * 60 * 60)
 
 `loadGtfs`, `load` and `plan` each return an Error where they fail, which is left out above.
 
+A footpath may be limited to a first date, a last date and days of the week. Patterns are generated from those open on the date they are generated for, and a query takes only those open on the date it searches, including for walks after midnight of that search.
+
 `createDepartAfterQuery` gives the journeys a `MultipleCriteriaFilter` keeps. Pass your own `JourneyFilter[]` as its third argument to filter them another way, or `[]` for every journey.
 
 `src/container.lin` does the same from the paths the environment names:

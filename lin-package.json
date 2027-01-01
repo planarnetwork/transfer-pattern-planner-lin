@@ -1,10 +1,10 @@
 {
   "name": "transfer-pattern-planner-lin",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "files": ["src"],
   "dependencies": {
-    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.3.0", "sha256": "bafb2a55423bf8dcc2e6842f8d01a5de9223d3cc3665e5ff4c72de52932fef31" },
-    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.4.0", "sha256": "ce4f08ec10aef5b9707bdc626d3f4e60adc82a4cd61dd81596da39719c4a5dbf" },
-    "connection-scan-algorithm-lin": { "repo": "planarnetwork/connection-scan-algorithm-lin", "version": "0.3.0", "sha256": "684b01d7a5de38f17f2b3e3085f8a0a83c1da42c477a162dd4d433ab29ba91b7" }
+    "gtfs-lin": { "repo": "planarnetwork/gtfs-lin", "version": "0.4.0", "sha256": "2ef1de16ddf98ed727c3161ee95ddb08b4942e5c417e54013ae308655cb092fe" },
+    "raptor-lin": { "repo": "planarnetwork/raptor-lin", "version": "0.6.0", "sha256": "157299649397172b3cdc5540bd8f045cdf774ec770d14fe7d468731623c03ab0" },
+    "connection-scan-algorithm-lin": { "repo": "planarnetwork/connection-scan-algorithm-lin", "version": "0.4.0", "sha256": "36d6e778338a49a12cce9786ea5edd81104c18a7aebb4d6d6147710dbbabd5d1" }
   }
 }

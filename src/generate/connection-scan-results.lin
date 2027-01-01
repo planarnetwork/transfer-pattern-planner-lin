@@ -45,7 +45,7 @@ val labelInTime = (index: ConnectionIndex, station: StopIdx, time: Time, fewestL
 // and return when the journey departs, or NO_DEPARTURE if it is only footpaths.
 val record = (results: ConnectionScanResults, index: ConnectionIndex, finalDestination: StopIdx, finalLabel: Int32): Time =>
   val connections = results["gtfs"]["connections"]
-  val transfers = results["gtfs"]["transfers"]
+  val transfers = index["transfers"]
   val interchange = results["gtfs"]["interchange"]
   val stopTable = results["gtfs"]["stopTable"]
   val levels = index["levels"]

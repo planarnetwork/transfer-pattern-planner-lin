@@ -1,14 +1,52 @@
 // Provides access to transfers
 
+import { entries, values } from "std/object"
+import { filter, for, some } from "std/iter"
+import { DateNumber, DayOfWeek } from "../../../lin_modules/gtfs-lin/src/gtfs"
+import { isDated, isTransferOpen } from "../../../lin_modules/gtfs-lin/src/service"
 import { StopIdx } from "../../gtfs/stop-table"
 import { TransferIndex } from "../../gtfs/gtfs-loader"
 import { Transfer } from "../../journey/journey"
 
-export type TransferRepository = { "index": TransferIndex }
+// `dated` is whether any transfer is limited to some dates. `open` holds, for each date asked for,
+// those open on it.
+export type TransferRepository = { "index": TransferIndex, "dated": Boolean, "open": { Int32: TransferIndex } }
 
 export val createTransferRepository = (index: TransferIndex): TransferRepository =>
-  { "index": index }
+  {
+    "index": index,
+    "dated": index.values().some(destinations => destinations.values().some(transfers => transfers.some(isDated))),
+    "open": {}
+  }
+
+val openTransfers = (index: TransferIndex, date: DateNumber, dow: DayOfWeek): TransferIndex =>
+  val open: TransferIndex = {}
+
+  index
+    .entries()
+    .for(([origin, destinations]) =>
+      destinations
+        .entries()
+        .for(([destination, transfers]) =>
+          open[origin][destination] = transfers.filter(transfer => isTransferOpen(transfer, date, dow))
+        )
+    )
+
+  return open
 
 // Return all transfers between the given origin and destination
 export val getTransfers = (repository: TransferRepository, origin: StopIdx, destination: StopIdx): Transfer[] =>
   repository["index"][origin][destination] ?? []
+
+// Return the transfers between the given origin and destination which are open on the date
+export val getTransfers = (repository: TransferRepository, origin: StopIdx, destination: StopIdx, date: DateNumber, dow: DayOfWeek): Transfer[] =>
+  if !repository["dated"] then
+    return repository.getTransfers(origin, destination)
+
+  val made = repository["open"][date]
+  if made != null then return made[origin][destination] ?? []
+
+  val open = openTransfers(repository["index"], date, dow)
+  repository["open"][date] = open
+
+  return open[origin][destination] ?? []
