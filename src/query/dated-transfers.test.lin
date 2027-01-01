@@ -1,0 +1,200 @@
+// Patterns are generated from, and a query takes, only the footpaths open on the date.
+
+import { expect, toBe, test, suite, run } from "std/test"
+import { Date } from "std/datetime"
+import { filter, map } from "std/iter"
+import { endsWith, join } from "std/string"
+import { Transfer } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
+import { toGtfsData as toScanData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { feed, st, t, tf } from "../../test/unit/generate/util"
+import { createStringResults } from "../generate/string-results"
+import { createTransferPatternQuery, plan } from "../generate/transfer-pattern-query"
+import { createConnectionScanPatternQuery, plan } from "../generate/connection-scan-pattern-query"
+import { shareTimetable } from "../generate/shared-timetable"
+import { toGtfsData } from "../gtfs/gtfs-loader"
+import { StopIdx, createStopTable, indexOfStop, intern } from "../gtfs/stop-table"
+import { TimetableLeg } from "../journey/journey"
+import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+
+// 2018: 16 October is a Tuesday, 19 a Friday, 20 a Saturday
+val TUESDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 16
+}
+val WEDNESDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 17
+}
+val THURSDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 18
+}
+val FRIDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 19
+}
+val SATURDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 20
+}
+
+val weekend = [
+  true,
+  false,
+  false,
+  false,
+  false,
+  false,
+  true
+]
+val fridays = [
+  false,
+  false,
+  false,
+  false,
+  false,
+  true,
+  false
+]
+
+val link = (duration: Int32): Transfer => tf("BBB", "CCC", duration)
+
+val feedWith = (transfers: Transfer[], first: Int32 = 1000): GTFSFeed =>
+  feed(
+    [
+      t("1", [
+        st("AAA", null, first),
+        st("BBB", first + 100, null)
+      ]),
+      t("2", [
+        st("CCC", null, first + 1000),
+        st("DDD", first + 1100, null)
+      ])
+    ],
+    { "BBB": transfers }
+  )
+
+val reachesEnd = (lines: String[] | Error): Boolean =>
+  match lines
+    is Error => false
+    else => lines.filter(line => line.endsWith("DDD")).map(line => line) != []
+
+// Whether each generator, raptor, the connection scan and the scan of a shared timetable, finds a
+// pattern from AAA to DDD
+val generated = (transfers: Transfer[], date: Date): Boolean[] =>
+  val input = feedWith(transfers)
+  val network = createNetwork(input)
+  val gtfs = toScanData(input)
+  if network is Error || gtfs is Error then return []
+
+  return [
+    reachesEnd(
+      createTransferPatternQuery(network, () => createStringResults()).plan("AAA", date)
+    ),
+    reachesEnd(createConnectionScanPatternQuery(gtfs).plan("AAA", date)),
+    reachesEnd(
+      createConnectionScanPatternQuery(shareTimetable(gtfs, date)).plan("AAA", date)
+    )
+  ]
+
+val all = [true, true, true]
+val nothing = [false, false, false]
+
+// The journeys of a query given the pattern through BBB and CCC
+val queried = (transfers: Transfer[], date: Date, first: Int32 = 1000): String[] =>
+  val stops = createStopTable()
+  val gtfs = toGtfsData(feedWith(transfers, first), stops)
+  if gtfs is Error then return [gtfs["message"]]
+
+  val through = [
+    stops.indexOfStop("BBB"),
+    stops.indexOfStop("CCC")
+  ]
+  val patterns: TransferPatternRepository = {
+    "getPatterns": (origin: StopIdx, destination: StopIdx) => [through],
+    "prepare": (asked: StopIdx[]) => null
+  }
+  val journeys = createDepartAfterQuery(gtfs, patterns).plan(["AAA"], ["DDD"], date, 900)
+
+  return match journeys
+    is Error => [journeys["message"]]
+    else =>
+      journeys.map(journey =>
+        journey["legs"]
+          .map(leg =>
+            match leg
+              has { duration } => "walk ${duration}"
+              else => "train"
+          )
+          .join(", ")
+      )
+
+val none: String[] = []
+val through = ["train, walk 60, train"]
+
+run(suite("dated transfers", [
+  test("takes a weekend footpath on a Saturday and not on a Tuesday", () =>
+    val rows: Transfer[] = [{ ...link(60), "days": weekend }]
+    return [
+      expect(generated(rows, TUESDAY)).toBe(nothing),
+      expect(generated(rows, SATURDAY)).toBe(all),
+      expect(queried(rows, TUESDAY)).toBe(none),
+      expect(queried(rows, SATURDAY)).toBe(through)
+    ]
+  ),
+
+  test("takes a footpath from its first date", () =>
+    val rows: Transfer[] = [{ ...link(60), "startDate": 20181017 }]
+    return [
+      expect(generated(rows, TUESDAY)).toBe(nothing),
+      expect(generated(rows, WEDNESDAY)).toBe(all),
+      expect(queried(rows, TUESDAY)).toBe(none),
+      expect(queried(rows, WEDNESDAY)).toBe(through)
+    ]
+  ),
+
+  test("takes a footpath up to its last date", () =>
+    val rows: Transfer[] = [{ ...link(60), "endDate": 20181017 }]
+    return [
+      expect(generated(rows, WEDNESDAY)).toBe(all),
+      expect(generated(rows, THURSDAY)).toBe(nothing),
+      expect(queried(rows, WEDNESDAY)).toBe(through),
+      expect(queried(rows, THURSDAY)).toBe(none)
+    ]
+  ),
+
+  test("takes whichever of two rows is open", () =>
+    val rows: Transfer[] = [
+      { ...link(60), "endDate": 20181016 },
+      { ...link(90), "startDate": 20181017 }
+    ]
+    return [
+      expect(queried(rows, TUESDAY)).toBe(through),
+      expect(queried(rows, WEDNESDAY)).toBe(["train, walk 90, train"])
+    ]
+  ),
+
+  test("takes an unlimited footpath every day", () =>
+    [
+      expect(generated([link(60)], TUESDAY)).toBe(all),
+      expect(queried([link(60)], TUESDAY)).toBe(through),
+      expect(queried([link(60)], SATURDAY)).toBe(through)
+    ]
+  ),
+
+  // walking after midnight on a search of Friday is still a Friday footpath
+  test("uses the date searched for a walk after midnight", () =>
+    [
+      expect(queried([{ ...link(60), "days": fridays }], FRIDAY, 86400)).toBe(through),
+      expect(queried([{ ...link(60), "days": weekend }], FRIDAY, 86400)).toBe(none)
+    ]
+  )
+]))

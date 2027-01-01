@@ -12,6 +12,7 @@
 
 import { DateNumber as DateNumber0, DayOfWeek as DayOfWeek0, Duration as Duration0, Stop as Stop0, StopTime as StopTime0, Time as Time0, Trip as Trip0, TripID as TripID0 } from "../lin_modules/gtfs-lin/src/gtfs"
 import { GTFSFeed as GTFSFeed0 } from "../lin_modules/gtfs-lin/src/gtfs-loader"
+import { isTransferOpen as isTransferOpen0 } from "../lin_modules/gtfs-lin/src/service"
 import { StopID as StopID0, StopIdx as StopIdx0, StopTable as StopTable0, UNKNOWN_STOP as UNKNOWN_STOP0, createStopTable as createStopTable0, intern as intern0, indexOfStop as indexOfStop0, nameOf as nameOf0 } from "./gtfs/stop-table"
 import { GtfsData as GtfsData0, TripCalls as TripCalls0, toGtfsData as toGtfsData0 } from "./gtfs/gtfs-loader"
 import { AnyLeg as AnyLeg0, Journey as Journey0, Leg as Leg0, TimetableLeg as TimetableLeg0, Transfer as Transfer0, isTransfer as isTransfer0 } from "./journey/journey"
@@ -48,6 +49,8 @@ export type GTFSFeed = GTFSFeed0
 export type StopID = StopID0
 export type StopIdx = StopIdx0
 export type StopTable = StopTable0
+export val isTransferOpen = isTransferOpen0
+
 export val UNKNOWN_STOP = UNKNOWN_STOP0
 export val createStopTable = createStopTable0
 export val intern = intern0

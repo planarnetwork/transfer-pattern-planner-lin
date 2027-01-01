@@ -52,7 +52,7 @@ val getPatternNodes = (factory: TransferPatternFactory, parent: StopIdx, tree: P
     .map(([stop, children]) =>
       createTransferPatternNode(
         factory["timetableLegRepository"].getLegs(parent, stop, date, dow),
-        factory["transferRepository"].getTransfers(parent, stop),
+        factory["transferRepository"].getTransfers(parent, stop, date, dow),
         factory.getPatternNodes(stop, children, date, dow),
         factory["interchange"][stop] ?? 0
       )
