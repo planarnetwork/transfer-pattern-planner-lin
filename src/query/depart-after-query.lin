@@ -18,7 +18,7 @@ import { Date } from "std/datetime"
 import { push, sort, unique } from "std/array"
 import { entries } from "std/object"
 import { filter, for, map, reduce } from "std/iter"
-import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { DateNumber, StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { getDateNumber, getDayOfWeek } from "../../lin_modules/gtfs-lin/src/date-util"
 import { GtfsData } from "../gtfs/gtfs-loader"
 import { StopIdx, StopTable, UNKNOWN_STOP, indexOfStop, nameOf } from "../gtfs/stop-table"
@@ -102,16 +102,16 @@ val endStops = (query: DepartAfterQuery, origins: StopIdx[], destinations: StopI
 
 // What a MultipleCriteriaFilter would keep of the journeys found. Only those it keeps are trimmed,
 // and trimming one can put it ahead of another, so they are compared again where any was.
-val bestOf = (found: AnyLeg[][], trim: (AnyLeg[]) => AnyLeg[] | Null): Journey[] =>
+val bestOf = (found: AnyLeg[][], trim: (AnyLeg[]) => AnyLeg[] | Null, date: DateNumber): Journey[] =>
   var trimmed = false
 
-  val journeys = unbeaten(found.map(getJourney)).map(journey =>
+  val journeys = unbeaten(found.map(legs => getJourney(legs, date))).map(journey =>
     val within = trim(journey["legs"])
     if within == null then
       return journey
 
     trimmed = true
-    return getJourney(within)
+    return getJourney(within, date)
   )
 
   return if trimmed then unbeaten(journeys) else journeys
@@ -143,8 +143,8 @@ export val plan = (query: DepartAfterQuery, origins: StopID[], destinations: Sto
 
   val filters = query["filters"]
   if filters == null then
-    return bestOf(found, trim)
+    return bestOf(found, trim, dateNumber)
 
   // apply each filter to the results
-  val journeys = found.map(legs => getJourney(trim(legs) ?? legs))
+  val journeys = found.map(legs => getJourney(trim(legs) ?? legs, dateNumber))
   return filters.reduce(journeys, (rs, filter) => filter["apply"](rs))

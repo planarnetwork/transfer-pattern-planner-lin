@@ -1,0 +1,317 @@
+// Small random feeds with footpath hours: the connection scan, Raptor and the transfer pattern query
+// arrive at the same time. The patterns given are every way through the stations.
+
+import { length, push } from "std/array"
+import { values } from "std/object"
+import { filter, flatMap, for, map, range, reduce, some } from "std/iter"
+import { toInt32 } from "std/number"
+import { Date } from "std/datetime"
+import { expect, toBe, test, suite, run } from "std/test"
+import { StopTime, Time, Transfer, TransfersByOrigin, Trip } from "../../lin_modules/gtfs-lin/src/gtfs"
+import { GTFSFeed } from "../../lin_modules/gtfs-lin/src/gtfs-loader"
+import { createNetwork } from "../../lin_modules/raptor-lin/src/network/network"
+import { getResults } from "../../lin_modules/raptor-lin/src/results/journey-factory"
+import { createDepartAfterQuery as raptorQuery, plan as raptorPlan } from "../../lin_modules/raptor-lin/src/query/depart-after-query"
+import { toGtfsData as toScanData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { connectionScanAlgorithm } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/connection-scan-algorithm"
+import { scanResultsFactory } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/scan-results-factory"
+import { journeyFactory } from "../../lin_modules/connection-scan-algorithm-lin/src/journey/journey-factory"
+import { departAfterQuery as scanQuery, plan as scanPlan } from "../../lin_modules/connection-scan-algorithm-lin/src/query/depart-after-query"
+import { feed, st, t, tf } from "../../test/unit/generate/util"
+import { toGtfsData } from "../gtfs/gtfs-loader"
+import { StopIdx, createStopTable, indexOfStop, nameOf } from "../gtfs/stop-table"
+import { TransferPatternRepository } from "../pattern/repository/transfer-pattern-repository"
+import { createDepartAfterQuery, plan } from "./depart-after-query"
+
+val STATIONS = [
+  "AAA",
+  "BBB",
+  "CCC",
+  "DDD",
+  "EEE"
+]
+
+val HOUR: Time = 3600
+val DAY: Time = 24 * HOUR
+
+// 16 October 2018 is a Tuesday
+val TUESDAY: Date = {
+  "year": 2018,
+  "month": 10,
+  "day": 16
+}
+
+val BOTH_DAYS = [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true
+]
+val TUESDAYS = [
+  false,
+  false,
+  true,
+  false,
+  false,
+  false,
+  false
+]
+val WEDNESDAYS = [
+  false,
+  false,
+  false,
+  true,
+  false,
+  false,
+  false
+]
+
+// a fixed seed, so that a failure repeats
+var seed: Int64 = 20270101
+
+val random = (below: Int32): Int32 =>
+  seed = (seed * 1103515245 + 12345) % 2147483648
+  return toInt32((seed / 65536) % below)
+
+val anyStation = (): String => STATIONS[random(length(STATIONS))]
+
+// A train calling at some of the stations, in the morning or around midnight
+val randomTrip = (id: Int32): Trip =>
+  var time = (if random(2) == 0 then 4 * HOUR else 21 * HOUR) + random(6 * 60) * 60
+  val calls: StopTime[] = []
+  val first = random(length(STATIONS))
+
+  range(0, 2 + random(3)).for(i =>
+    calls.push(st(STATIONS[(first + i) % length(STATIONS)], time, time))
+    time = time + (5 + random(25)) * 60
+  )
+
+  return t("${id}", calls)
+
+// Open all day or for a few hours, on both dates or one of them
+val randomWalk = (origin: String, destination: String): Transfer =>
+  var footpath = tf(origin, destination, (1 + random(15)) * 60)
+  if random(4) != 0 then
+    val opens = (if random(2) == 0 then 5 * HOUR else 0) + random(5 * 4) * 900
+    val closes = if random(3) == 0 then DAY - 60 else opens + random(4 * 4) * 900
+    footpath = {
+      ...footpath,
+      "startTime": opens,
+      "endTime": closes
+    }
+
+  return match random(6)
+    is 0 => { ...footpath, "days": TUESDAYS }
+    is 1 => { ...footpath, "days": WEDNESDAYS }
+    else => { ...footpath, "days": BOTH_DAYS }
+
+// No change is charged where a footpath starts or ends: the connection scan alone charges one before
+// walking from an origin, and charges a journey ending on foot in comparing it
+val randomFeed = (): GTFSFeed =>
+  val walks: TransfersByOrigin = {}
+  range(0, random(8)).for(_ =>
+    val from = anyStation()
+    val to = anyStation()
+    if from != to then
+      walks[from] = [...walks[from] ?? [], randomWalk(from, to)]
+  )
+  val interchange: { String: Time } = {}
+  STATIONS.for(station => interchange[station] = random(4) * 120)
+  walks
+    .values()
+    .for(footpaths =>
+      footpaths.for(footpath =>
+        interchange[footpath["origin"]] = 0
+        interchange[footpath["destination"]] = 0
+      )
+    )
+
+  return feed(range(0, 2 + random(10)).map(randomTrip), walks, interchange)
+
+// Every order of any of the stations
+val orders = (stations: StopIdx[]): StopIdx[][] =>
+  val none: StopIdx[] = []
+  return [
+    none,
+    ...stations.flatMap(first =>
+      orders(stations.filter(station => station != first)).map(rest => [first, ...rest])
+    )
+  ]
+
+// A train ridden or a footpath walked
+type Ride = { "stopTimes": StopTime[] }
+type Leg = Ride | Transfer
+
+type Found = { "departureTime": Time, "arrivalTime": Time, "legs": Leg[] }
+
+val ridden = (journey: Found): Boolean =>
+  journey["legs"].some(leg =>
+    match leg
+      has { stopTimes } => true
+      else => false
+  )
+
+val found = (departureTime: Time, arrivalTime: Time, legs: Leg[]): Found =>
+  {
+    "departureTime": departureTime,
+    "arrivalTime": arrivalTime,
+    "legs": legs
+  }
+
+// Each planner's journeys: the connection scan, Raptor, transfer patterns, and Raptor searching on
+// into the following days
+val journeysOf = (input: GTFSFeed, origin: String, destination: String, departure: Time): Found[][] =>
+  val none: Found[] = []
+  val scanData = toScanData(input)
+  val network = createNetwork(input)
+  val stops = createStopTable()
+  val gtfs = toGtfsData(input, stops)
+  if scanData is Error || network is Error || gtfs is Error then
+    return [none, none, none, none]
+
+  val scanned = scanQuery(
+    connectionScanAlgorithm(scanData, scanResultsFactory(scanData)),
+    journeyFactory(scanData)
+  )
+    .scanPlan([origin], [destination], TUESDAY, departure)
+    .map(journey =>
+      // one of only walks open all day has no times, and sets off with the query
+      if journey["arrivalTime"] != 0 then
+        found(
+          journey["departureTime"],
+          journey["arrivalTime"],
+          journey["legs"].map((leg): Leg => leg)
+        )
+      else
+        found(
+          departure,
+          journey["legs"].reduce(departure, (time, leg) =>
+            match leg
+              has { duration } => time + duration
+              else => time
+          ),
+          journey["legs"].map((leg): Leg => leg)
+        )
+    )
+
+  val rounds = (days: Int32): Found[] =>
+    val journeys = raptorQuery(network, getResults, days).raptorPlan(origin, destination, TUESDAY, departure)
+    return match journeys
+      is Error => none
+      else =>
+        journeys.map(journey =>
+          found(
+            journey["departureTime"],
+            journey["arrivalTime"],
+            journey["legs"].map((leg): Leg => leg)
+          )
+        )
+
+  val all: StopIdx[] = STATIONS.map(station => stops.indexOfStop(station))
+  val patterns: TransferPatternRepository = {
+    "getPatterns": (from: StopIdx, to: StopIdx) =>
+      orders(all.filter(station => station >= 0 && station != from && station != to)),
+    "prepare": (asked: StopIdx[]) => null
+  }
+  val planned = createDepartAfterQuery(gtfs, patterns).plan([origin], [destination], TUESDAY, departure)
+  val patterned = match planned
+    is Error => none
+    else =>
+      planned.map(journey =>
+        found(
+          journey["departureTime"],
+          journey["arrivalTime"],
+          journey["legs"].map((leg): Leg => leg)
+        )
+      )
+
+  return [
+    scanned,
+    rounds(1),
+    patterned,
+    rounds(3)
+  ]
+
+// Whether the journey can be made: each footpath set off on when it is open, on the day that is, each
+// train there to be boarded, and the arrival no later than it says
+val canBeMade = (journey: Found, departure: Time): Boolean =>
+  var time = journey["departureTime"]
+  var possible = time >= departure
+
+  journey["legs"].for(leg =>
+    match leg
+      has { stopTimes } =>
+        possible = possible && time <= stopTimes[0]["departureTime"]
+        time = stopTimes[length(stopTimes) - 1]["arrivalTime"]
+      has { duration, startTime, endTime, days } =>
+        val allDay = startTime <= 60 && endTime >= DAY - 120
+        val opens = if allDay then 0 else startTime
+        val closes = if allDay || endTime >= DAY then DAY - 1 else endTime
+        // the first moment from then that it is open, on a day it runs; Tuesday is day 2
+        val moments = range(0, 4)
+          .filter(
+            day => (days ?? BOTH_DAYS)[(2 + day) % 7] && time <= day * DAY + closes
+          )
+          .map(day => if time > day * DAY + opens then time else day * DAY + opens)
+        if length(moments) == 0 then
+          possible = false
+        else
+          time = moments[0] + duration
+      else => possible = false
+  )
+
+  return possible && time <= journey["arrivalTime"]
+
+val NONE: Time = 2147483647
+
+val earliest = (journeys: Found[]): Time =>
+  journeys.reduce(NONE, (best, journey) =>
+    if journey["arrivalTime"] < best then journey["arrivalTime"] else best
+  )
+
+// The feeds where they differ, or a journey cannot be made
+val failures = (cases: Int32): String[] =>
+  val failed: String[] = []
+  var reached = 0
+
+  range(0, cases).for(i =>
+    val origin = anyStation()
+    val destination = anyStation()
+    val departure = (if random(2) == 0 then 3 * HOUR else 20 * HOUR) + random(6 * 60) * 60
+    val input = randomFeed()
+
+    if origin != destination then
+      val [scanned, rounds, patterned, following] = journeysOf(input, origin, destination, departure)
+      val expected = earliest(scanned)
+      if expected != NONE then reached = reached + 1
+
+      if earliest(rounds) != expected then
+        failed.push("${i}: ${origin}-${destination} at ${departure}, Raptor ${earliest(rounds)} not ${expected}")
+
+      // transfer patterns do not give a journey of only walks
+      if !scanned.some(journey => journey["arrivalTime"] == expected && !ridden(journey)) && earliest(patterned) != expected then
+        failed.push("${i}: ${origin}-${destination} at ${departure}, patterns ${earliest(patterned)} not ${expected}")
+
+      [scanned, rounds, patterned, following].for(journeys =>
+        journeys.for(journey =>
+          if !canBeMade(journey, departure) then
+            failed.push("${i}: cannot be made: ${journey}")
+        )
+      )
+  )
+
+  if reached < cases / 4 then
+    failed.push("only ${reached} of ${cases} reach the destination")
+
+  return failed
+
+val none: String[] = []
+
+run(suite("footpath hours, every planner", [
+  test("arrives at the same time by each", () =>
+    [expect(failures(2000)).toBe(none)]
+  )
+]))

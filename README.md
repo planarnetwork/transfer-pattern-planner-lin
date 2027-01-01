@@ -109,7 +109,17 @@ val journeys = query.plan(["NRW"], ["LST"], date, 9 * 60 * 60)
 
 `loadGtfs`, `load` and `plan` each return an Error where they fail, which is left out above.
 
-A footpath may be limited to a first date, a last date and days of the week. Patterns are generated from those open on the date they are generated for, and a query takes only those open on the date it searches, including for walks after midnight of that search.
+A footpath may be limited to a first date, a last date and days of the week. Patterns are generated
+from those open on the date they are generated for, and a query takes only those open on the date it
+searches. After midnight of that date a footpath must be open on the next date too, and is otherwise
+shut from 24:00.
+
+A footpath with a `start_time` and `end_time` is set off on only between them, by both generators and
+the query. A passenger there while it is closed waits for it to next open, as described by
+connection-scan-algorithm-lin.
+
+The times listed for a journey leave out interchange time: they are those of walking straight on
+from one leg to the next.
 
 `createDepartAfterQuery` gives the journeys a `MultipleCriteriaFilter` keeps. Pass your own `JourneyFilter[]` as its third argument to filter them another way, or `[]` for every journey.
 

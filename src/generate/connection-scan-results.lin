@@ -6,6 +6,7 @@ import { for, range, while } from "std/iter"
 import { StopID, Time } from "../../lin_modules/gtfs-lin/src/gtfs"
 import { ConnectionIndex } from "../../lin_modules/connection-scan-algorithm-lin/src/csa/connection-scan-algorithm"
 import { GtfsData } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/gtfs-loader"
+import { latestSetOffTime } from "../../lin_modules/gtfs-lin/src/transfer-hours"
 import { StopIdx, nameOf } from "../../lin_modules/connection-scan-algorithm-lin/src/gtfs/stop-table"
 import { NO_CONNECTION, isTransferConnection, transferOf } from "../../lin_modules/connection-scan-algorithm-lin/src/journey/connection"
 import { StringResults, createStringResults, file, lines } from "./string-results"
@@ -75,7 +76,7 @@ val record = (results: ConnectionScanResults, index: ConnectionIndex, finalDesti
         label = labelInTime(index, station, setOff, 1)
 
       if departureTime != NO_DEPARTURE then
-        departureTime = departureTime - transfers["duration"][t] - interchange[station]
+        departureTime = latestSetOffTime(departureTime - transfers["duration"][t], transfers["hours"][t]) - interchange[station]
     else
       station = connections["departureStation"][connection]
       departureTime = connections["departureTime"][connection]

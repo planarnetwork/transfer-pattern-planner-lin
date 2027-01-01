@@ -4,7 +4,7 @@ import { getJourney } from "./journey-factory"
 import { AnyLeg, isTransfer } from "./journey"
 
 val ends = (legs: AnyLeg[]): [String, String, Int32, Int32] =>
-  val journey = getJourney(legs)
+  val journey = getJourney(legs, 20181016)
   return [
     journey["origin"],
     journey["destination"],
